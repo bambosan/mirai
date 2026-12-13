@@ -1,6 +1,6 @@
+#include "lib/bgfx_uniforms.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
-#include "lib/bgfx_uniforms.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -122,7 +122,7 @@ void main() {
     if (v_normal.y > 0.0)
         mers.b = mix(smoothstep(1.0, 0.6, TileLightIntensity.y), mers.b, SunColor.r);
 
-    uvec2 packedLight = packLight(swLightColor(BlockLightColor.rgb, TileLightIntensity.r));
+    uvec2 packedLight = packLight(swLightColor(BlockLightColor.rgb, TileLightIntensity.r) / 6.0);
 
     vec4 albedo = texture(s_MatTexture, v_texcoord0);
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
@@ -131,7 +131,6 @@ void main() {
 #if SEASONS__ON
     float vanillaAO = v_color0.a;
     albedo.rgb *= mix(vec3(1.0), texture(s_SeasonsTexture, v_color0.rg).rgb * 2.0, v_color0.b);
-    albedo.rgb *= 0.5;
 #else
     float vanillaAO = colorAvg(v_color0.rgb);
     vec3 nColor = normalize(v_color0.rgb);
@@ -140,7 +139,6 @@ void main() {
         albedo.rgb *= nColor;
         vanillaAO /= nColorAvg;
     }
-    albedo.rgb *= nColorAvg;
 #endif
 
     fragData0 = uvec4(pack2x8(mers.bg), packedLight,

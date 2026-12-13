@@ -4,29 +4,47 @@
 SAMPLER2DARRAY(s_ScatteringBuffer);
 
 #include "shadow.glsl"
-#include "clouds.glsl"
+#include "froxel_utils.glsl"
 #include "brdf.glsl"
 #include "ibl.glsl"
-#include "froxel_utils.glsl"
+#include "clouds.glsl"
+#include "fog.glsl"
 
-vec3 calcAmbientLight(
+vec3 calcAmbientLightOverworld(
     vec4 albedo,
-    vec3 blmColor,
+    vec3 blockAmbient,
     vec3 scatterColor,
     vec3 absorbColor,
     vec2 lightmap
 ) {
-    vec3 blockAmbient = (blmColor + pow(blmColor, vec3(5.0)) * 10.0)
-        * BLOCK_AMBIENT_MULTIPLIER;
+    blockAmbient /= OVERWORLD_PRE_EXPOSURE_MUL;
 
     float skyOcclusion = lightmap.g * lightmap.g
         * (linearstep(0.9, 1.0, lightmap.g) * 0.5 + 0.5);
-    vec3 skyAmbient = saturation(scatterColor, 0.5) * skyOcclusion * SKY_AMBIENT_MULTIPLIER;
+    vec3 skyAmbient = saturation(scatterColor, 0.5) * skyOcclusion
+        * SKY_AMBIENT_MULTIPLIER;
 
-    return albedo.rgb * max(
-        blockAmbient * albedo.a + skyAmbient * albedo.a * albedo.a,
-        vec3(AmbientLightParams.a * albedo.a * albedo.a * (1.0 / EXPOSURE_MULTIPLIER))
-    );
+    vec3 ambientLight = albedo.rgb * max(
+        skyAmbient * albedo.a * albedo.a,
+        vec3(AmbientLightParams.a * albedo.a * albedo.a / OVERWORLD_PRE_EXPOSURE_MUL));
+    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+
+    return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
+}
+
+vec3 calcAmbientLightNether(vec4 albedo, vec3 blockAmbient) {
+    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * albedo.a * albedo.a * 0.1);
+    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+
+    return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
+}
+
+vec3 calcAmbientLightEnd(vec4 albedo, vec3 blockAmbient) {
+    albedo.rgb = saturation(albedo.rgb, 0.5);
+    vec3 ambientLight = albedo.rgb * vec3(AmbientLightParams.a * albedo.a * albedo.a * 0.25);
+    ambientLight += albedo.rgb * blockAmbient * albedo.a;
+
+    return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
 }
 
 vec3 calcDirectionalLight(
@@ -36,45 +54,54 @@ vec3 calcDirectionalLight(
     vec3 worldPos,
     vec3 worldDir,
     vec3 normal,
-    vec3 absorbColor
+    vec3 absorbColor,
+    float skyLightmap
 ) {
+    float shadowDistFade = linearstep(
+        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y,
+        max(0.0, ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y
+            - min(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y * 0.1,
+        8.0)),
+        length(worldPos)
+    );
+
+    mers.a *= shadowDistFade;
+
     vec3 shadowMap = calcShadowMap(worldPos, normal).rgr;
+    shadowMap = mix(min(vec3(linearstep(0.9, 1.0, skyLightmap)), shadowMap),
+        shadowMap, shadowDistFade);
 
 #if CUMULUS_ENABLED
     float cloudShadow = calcCloudShadow(
         worldPos - WorldOrigin.xyz,
         DirectionalLightSourceWorldSpaceDirection.xyz,
-        2.0,
         Time.x,
         SunColor.r
     );
-    shadowMap.rg = min(shadowMap.rg,
-        vec2(cloudShadow * CUMULUS_SHADOW_CONTRIBUTION + (1.0 - CUMULUS_SHADOW_CONTRIBUTION)));
-    shadowMap.b = min(shadowMap.b, cloudShadow);
+    shadowMap = min(shadowMap, vec2(
+        cloudShadow * CUMULUS_SHADOW_CONTRIBUTION + (1.0 - CUMULUS_SHADOW_CONTRIBUTION),
+        cloudShadow * cloudShadow).rrg);
 #endif
 
     vec3 specular = calcSpecular(normal,
         DirectionalLightSourceWorldSpaceDirection.xyz, -worldDir, f0, mers.b);
-    specular = mix(specular, specular * luminance(albedo.rgb), mers.b);
+    specular *= shadowMap.b
+        * smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
 
-    mers.a *= linearstep(
-        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 16.0,
-        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 24.0,
-        length(worldPos)
-    );
+    vec3 diffuse = mix(
+        diffuseLambert(normal, DirectionalLightSourceWorldSpaceDirection.xyz),
+        diffuseWrap(normal, DirectionalLightSourceWorldSpaceDirection.xyz, 0.5),
+        mers.a
+    ) * albedo.rgb;
 
-    float fdiffuse = diffuseLambert(normal, DirectionalLightSourceWorldSpaceDirection.xyz);
-    float wdiffuse = diffuseWrap(normal, DirectionalLightSourceWorldSpaceDirection.xyz, 0.5);
-    vec3 diffuse = mix(fdiffuse, wdiffuse, mers.a) * albedo.rgb;
-    vec3 tDiffuse = diffuseWrap(-normal, DirectionalLightSourceWorldSpaceDirection.xyz, 0.5)
-        * mers.a * albedo.rgb;
-    tDiffuse *= (1.0 + shadowMap.g
-        * phase(dot(DirectionalLightSourceWorldSpaceDirection.xyz, worldDir), 0.6, 0.0)
-        * mers.a * 5.0);
+    vec3 tDiffuse = diffuseWrap(-normal,
+        DirectionalLightSourceWorldSpaceDirection.xyz, 0.5) * albedo.rgb * mers.a;
+    tDiffuse += tDiffuse
+        * phase(dot(DirectionalLightSourceWorldSpaceDirection.xyz, worldDir), 0.8, 0.0);
 
-    return absorbColor * (
-        diffuse * shadowMap.r + tDiffuse * shadowMap.g + specular * shadowMap.b
-    ) * SunColor.r;
+    diffuse = (diffuse * shadowMap.r + tDiffuse * shadowMap.g);
+
+    return absorbColor * (diffuse + specular) * SunColor.r * DIRECT_LIGHT_MULTIPLIER;
 }
 
 vec3 applyForwardShading(
@@ -88,25 +115,47 @@ vec3 applyForwardShading(
     vec3 alwaysLit,
     vec3 scatterColor,
     vec3 absorbColor,
-    vec2 lightmap
+    vec2 lightmap,
+    float dither
 ) {
+    vec3 blightCol = swLightColor(lightColor, lightmap.r) / 6.0;
+    float blightLum = luminance(blightCol);
+    vec3 blockAmbient = (blightCol + blightCol * blightLum * blightLum * 100.0)
+        * BLOCK_AMBIENT_MULTIPLIER;
+
     vec3 worldDir = normalize(worldPos);
     albedo.rgb *= (1.0 - mers.r);
 
-    vec3 blmColor = swLightColor(lightColor, lightmap.r);
-    vec3 ambientLight = calcAmbientLight(albedo, blmColor, scatterColor, absorbColor, lightmap);
-    vec3 direcLight = calcDirectionalLight(mers, albedo, f0, worldPos, worldDir, normal,
-        absorbColor);
-
-    vec3 outColor = ambientLight + direcLight + alwaysLit;
+    vec3 outColor = vec3(0.0);
 
     float worldDist = length(worldPos);
-    float wDistNorm = worldDist / FogAndDistanceControl.z;
 
     if (isOverworld(FogSkyBlend.g)) {
+        vec3 ambientLight = calcAmbientLightOverworld(
+            albedo,
+            blockAmbient,
+            scatterColor,
+            absorbColor,
+            lightmap
+        );
+
+        vec3 direcLight = calcDirectionalLight(
+            mers,
+            albedo,
+            f0,
+            worldPos,
+            worldDir,
+            normal,
+            absorbColor,
+            lightmap.g
+        );
+
+        outColor = ambientLight + direcLight + alwaysLit / OVERWORLD_PRE_EXPOSURE_MUL;
+
         float occluder = linearstep(0.7, 1.0, lightmap.g);
-        vec3 ispecular = indirectSpecular(
+        outColor += indirectSpecular(
             IBLParameters,
+            vec4(0.0),
             f0,
             worldDir,
             normal,
@@ -115,39 +164,21 @@ vec3 applyForwardShading(
             mers.b,
             occluder
         );
-        ispecular = mix(ispecular, ispecular * luminance(albedo.rgb), mers.b);
-        outColor += ispecular;
 
         if (CausticsParameters.a > 0.0) {
             float wFogModulator = luminance(absorbColor) * CameraLightIntensity.y;
             outColor = outColor * exp(-WATER_EXTINCTION_COEFFICIENTS * worldDist)
                 + WATER_SCATTERING_COEFFICIENTS * wFogModulator * 0.01;
         } else {
-            float fwDistNorm6 = worldDist / 96.0;
-            float dFogModulator = CameraLightIntensity.y
-                * smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
-
-            float hFogModulator = smoothstep(0.75, 0.0, DirectionalLightSourceWorldSpaceDirection.y)
-                * smoothstep(0.0, 1.0, SunDir.x)
-                * CameraLightIntensity.y;
-
-            vec3 hFogExt = fwDistNorm6 * fwDistNorm6 * hFogModulator * saturation(absorbColor, 0.5)
-                * HEIGHT_FOG_INTENSITY;
-            vec3 hfFogExt = hFogExt * smoothstep(80.0, 0.0, -WorldOrigin.y) * 1.01;
-            vec3 hFogTsm = exp(-hFogExt * linearstep(90.0, 62.0, worldPos.y - WorldOrigin.y));
-
-            vec3 dFogExt = wDistNorm * wDistNorm * dFogModulator
-                * scatterColor * DISTANT_FOG_INTENSITY;
-            vec3 dFogTsm = exp(-dFogExt);
-
-            vec3 rFogExt = fwDistNorm6 * fwDistNorm6 * scatterColor
-                * CameraLightIntensity.y * RAIN_FOG_INTENSITY;
-
-            vec3 fFogTsm = exp(-mix(rFogExt, hfFogExt, SunColor.r));
-
-            outColor = outColor * dFogTsm + (1.0 - dFogTsm);
-            outColor = outColor * hFogTsm + (1.0 - hFogTsm);
-            outColor = outColor * fFogTsm + (1.0 - fFogTsm);
+            applyAirFog(
+                outColor,
+                scatterColor,
+                absorbColor,
+                worldPos,
+                worldDist,
+                SunColor.r,
+                true
+            );
         }
 
         if (VolumeScatteringEnabledAndPointLightVolumetricsEnabled.r > 0.0) {
@@ -155,11 +186,36 @@ vec3 applyForwardShading(
             vec4 volumetricFog = sampleVolume(s_ScatteringBuffer, uvw, VolumeDimensions.z);
             outColor = outColor * volumetricFog.a + volumetricFog.rgb;
         }
-    } else {
+
+        outColor *= OVERWORLD_PRE_EXPOSURE_MUL;
+
+    } else if (isNetherworld(FogSkyBlend.g)) {
+        vec3 ambientLight = calcAmbientLightNether(albedo, blockAmbient);
+        outColor = ambientLight + alwaysLit * 8.0;
+
+        float wDistNorm = worldDist / FogAndDistanceControl.z;
         float borderFog = clamp((wDistNorm + RenderChunkFogAlpha.x
             - FogAndDistanceControl.x) * FogAndDistanceControl.y, 0.0, 1.0);
-        vec3 linFogColor = toLinear(FogColor.rgb) * (1.0 / EXPOSURE_MULTIPLIER);
+        vec3 linFogColor = toLinear(FogColor.rgb) * 0.25;
         outColor = mix(outColor, linFogColor, borderFog);
+
+        outColor *= NETHER_PRE_EXPOSURE_MUL;
+
+    } else if (isEndworld(FogSkyBlend.g)) {
+        vec3 ambientLight = calcAmbientLightEnd(albedo, blockAmbient);
+        outColor = ambientLight + alwaysLit;
+
+        applyEndClouds(
+            outColor,
+            vec3(1.0),
+            worldDir,
+            worldDist,
+            dither,
+            Time.r,
+            true
+        );
+
+        outColor *= END_PRE_EXPOSURE_MUL;
     }
 
     return outColor;

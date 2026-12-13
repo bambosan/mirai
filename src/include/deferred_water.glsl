@@ -28,7 +28,7 @@ void main() {
     v_projPos = a_position.xy * 2.0 - 1.0;
     vec3 absorbColor, scatterColor;
     calcAtmLighting(SunDir.xyz, MoonDir.xyz, SunColor.r, absorbColor, scatterColor);
-    v_absorbColor  = absorbColor;
+    v_absorbColor = absorbColor;
     v_scatterColor = scatterColor;
     gl_Position = vec4(a_position.xy * 2.0 - 1.0, a_position.z, 1.0);
 }
@@ -66,12 +66,13 @@ SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 SAMPLER2DARRAY(s_ScatteringBuffer);
 
-#include "lib/materials.glsl"
-#include "lib/shadow.glsl"
-#include "lib/clouds.glsl"
-#include "lib/brdf.glsl"
 #include "lib/froxel_utils.glsl"
 #include "lib/space_transf.glsl"
+#include "lib/materials.glsl"
+#include "lib/shadow.glsl"
+#include "lib/brdf.glsl"
+#include "lib/clouds.glsl"
+#include "lib/fog.glsl"
 
 layout(location = 0) flat in vec3 v_scatterColor;
 layout(location = 1) flat in vec3 v_absorbColor;
@@ -86,7 +87,8 @@ void main() {
     vec3 worldPos = projToWorld(projPos, u_invViewProj);
     vec3 worldDir = normalize(worldPos);
     float worldDist = length(worldPos);
-    float wDistNorm = worldDist / FogAndDistanceControl.z;
+
+    float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
 
@@ -96,59 +98,37 @@ void main() {
     float cloudShadow = calcCloudShadow(
         worldPos - WorldOrigin.xyz,
         DirectionalLightSourceWorldSpaceDirection.xyz,
-        2.0,
         Time.x,
         SunColor.r
     );
-    shadowMap = min(shadowMap, cloudShadow);
+    shadowMap = min(shadowMap, cloudShadow * cloudShadow);
 #endif
 
     vec3 specular = calcSpecular(normal,
         DirectionalLightSourceWorldSpaceDirection.xyz, -worldDir, WATER_F0, 0.0);
+    specular *= smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
 
-    vec3 outColor = v_absorbColor * specular * shadowMap * SunColor.r;
+    vec3 outColor = v_absorbColor * specular * shadowMap * SunColor.r * DIRECT_LIGHT_MULTIPLIER;
 
-    fragColor.a = 0.5;
+    fragColor = vec4(0.0, 0.0, 0.0, 0.5);
 
     if (isOverworld(FogSkyBlend.g)) {
         if (CameraIsUnderwater.r > 0.0) {
-            float wFogModulator = luminance(v_absorbColor) * CameraLightIntensity.y;
-            outColor = WATER_SCATTERING_COEFFICIENTS * wFogModulator * 0.01;
-
             fragColor.a = smoothstep(1.0, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
                 * exp(-length(worldPos) * 0.15));
         } else {
-            float fwDistNorm6 = worldDist / 96.0;
-            float dFogModulator = CameraLightIntensity.y
-                * smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
-
-            float hFogModulator = smoothstep(0.75, 0.0, DirectionalLightSourceWorldSpaceDirection.y)
-                * smoothstep(0.0, 1.0, SunDir.x)
-                * CameraLightIntensity.y;
-
-            vec3 hFogExt = fwDistNorm6 * fwDistNorm6 * hFogModulator
-                * saturation(v_absorbColor, 0.5)
-                * HEIGHT_FOG_INTENSITY;
-            vec3 hfFogExt = hFogExt * smoothstep(90.0, 0.0, -WorldOrigin.y)
-                * 1.01;
-            vec3 hFogTsm = exp(-hFogExt * linearstep(90.0, 62.0, worldPos.y - WorldOrigin.y));
-
-            vec3 dFogExt = wDistNorm * wDistNorm * dFogModulator
-                * v_scatterColor * DISTANT_FOG_INTENSITY;
-            vec3 dFogTsm = exp(-dFogExt);
-
-            vec3 rFogExt = fwDistNorm6 * fwDistNorm6 * v_scatterColor
-                * CameraLightIntensity.y * RAIN_FOG_INTENSITY;
-
-            vec3 fFogTsm = exp(-mix(rFogExt, hfFogExt, SunColor.r));
-
-            outColor = outColor * dFogTsm + (1.0 - dFogTsm);
-            outColor = outColor * hFogTsm + (1.0 - hFogTsm);
-            outColor = outColor * fFogTsm + (1.0 - fFogTsm);
+            applyAirFog(
+                outColor,
+                v_scatterColor,
+                v_absorbColor,
+                worldPos,
+                worldDist,
+                SunColor.r,
+                true
+            );
         }
 
 #if CUMULUS_ENABLED
-        float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
         applyCumulusClouds(
             outColor,
             v_absorbColor,
@@ -169,17 +149,35 @@ void main() {
             vec3 uvw = ndcToVolume(VolumeNearFar.xy, projPos, u_invProj);
             vec4 volumetricFog = sampleVolume(s_ScatteringBuffer, uvw, VolumeDimensions.z);
             outColor = outColor * volumetricFog.a + volumetricFog.rgb;
-            if (!(CameraIsUnderwater.r > 0.0))
-                fragColor.a = max(fragColor.a, 1.0 - volumetricFog.a);
         }
-    } else {
+
+        outColor *= OVERWORLD_PRE_EXPOSURE_MUL;
+
+    } else if (isNetherworld(FogSkyBlend.g)) {
+
+        float wDistNorm = worldDist / FogAndDistanceControl.z;
         float fogFactor = clamp((wDistNorm + RenderChunkFogAlpha.x - FogAndDistanceControl.x)
             * FogAndDistanceControl.y, 0.0, 1.0);
-        vec3 linFogColor = toLinear(FogColor.rgb) * (1.0 / EXPOSURE_MULTIPLIER);
+        vec3 linFogColor = toLinear(FogColor.rgb) * 0.25;
         outColor = mix(outColor, linFogColor, fogFactor);
+
+        outColor *= NETHER_PRE_EXPOSURE_MUL;
+
+    } else if (isEndworld(FogSkyBlend.g)) {
+        applyEndClouds(
+            outColor,
+            vec3(1.0),
+            worldDir,
+            worldDist,
+            dither,
+            Time.r,
+            true
+        );
+
+        outColor *= END_PRE_EXPOSURE_MUL;
     }
 
-    outColor = preExposeLighting(outColor * EXPOSURE_MULTIPLIER,
+    outColor = preExposeLighting(outColor,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
     fragColor.rgb = outColor;

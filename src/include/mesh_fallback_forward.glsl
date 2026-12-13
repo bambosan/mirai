@@ -1,6 +1,6 @@
+#include "lib/bgfx_uniforms.glsl"
 #include "lib/atmosphere.glsl"
 #include "lib/gbuffer_utils.glsl"
-#include "lib/bgfx_uniforms.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -110,7 +110,7 @@ void main() {
     vec4 albedo = vec4(1.0);
 #endif
     albedo *= CurrentColor * v_color0;
-    albedo.rgb = toLinear(albedo.rgb * 0.5);
+    albedo.rgb = toLinear(albedo.rgb);
 
     vec3 f0 = mix(DEFAULT_F0, albedo.rgb, MERSUniforms.r);
     vec3 normal = vec3(0.0, 0.0, 1.0);
@@ -118,6 +118,7 @@ void main() {
     vec3 alwaysLit = albedo.rgb * MERSUniforms.g * EMISSIVE_MATERIAL_INTENSITY;
     vec3 projPos = v_clipPos.xyz / v_clipPos.w;
 
+    float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
     vec3 outColor = applyForwardShading(
         MERSUniforms,
         f0,
@@ -129,11 +130,11 @@ void main() {
         alwaysLit,
         v_scatterColor,
         v_absorbColor,
-        TileLightIntensity.rg
+        TileLightIntensity.rg,
+        dither
     );
 
-    outColor = preExposeLighting(outColor * EXPOSURE_MULTIPLIER,
-        texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+    outColor = preExposeLighting(outColor, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
     fragData0 = vec4(outColor, albedo.a);
     fragData1 = vec4(0.0);

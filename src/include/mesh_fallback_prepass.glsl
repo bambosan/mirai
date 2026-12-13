@@ -1,5 +1,5 @@
-#include "lib/gbuffer_utils.glsl"
 #include "lib/bgfx_uniforms.glsl"
+#include "lib/gbuffer_utils.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -88,11 +88,11 @@ void main() {
 #endif
     albedo.rgb *= CurrentColor.rgb * v_color0.rgb;
 
-    uvec2 packedLight = packLight(swLightColor(BlockLightColor.rgb, TileLightIntensity.r));
+    uvec2 packedLight = packLight(swLightColor(BlockLightColor.rgb, TileLightIntensity.r) / 6.0);
 
     fragData0 = uvec4(pack2x8(MERSUniforms.bg), packedLight,
         pack2x8(vec2(1.0, TileLightIntensity.y)));
-    fragData1 = vec4(albedo.rgb * 0.5, packMetalnessSubsurface(MERSUniforms.r, MERSUniforms.a));
+    fragData1 = vec4(albedo.rgb, packMetalnessSubsurface(MERSUniforms.r, MERSUniforms.a));
     fragData2.xy = ndirToOctSnorm(normalize(v_normal));
     fragData2.zw = calculateMotionVector(
         v_worldPos,

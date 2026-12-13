@@ -72,6 +72,7 @@ void main() {
 
     vec3 cRayleigh, cMie, cOzone;
     atmConstant(SunMoonColor.r, cRayleigh, cMie, cOzone);
+
     AtmosphereParams atmParams = AtmosphereParams(
         cRayleigh,
         cMie,
@@ -89,16 +90,31 @@ void main() {
     float sunDisc = step(cos(0.00436 * 5.0), dot(worldDir, SunDir.xyz));
     float moonDisc = step(cos(0.00436 * 10.0), dot(worldDir, MoonDir.xyz));
 
-    vec3 outColor = sunDisc * transmittance.rgb * transmittance.rgb * transmittance.a
-        * SUN_RADIANCE_MULTIPLIER * 100.0;
+    vec3 outColor = sunDisc * transmittance.rgb * transmittance.a
+        * SUN_RADIANCE * 1000.0;
     outColor += moonDisc * saturation(transmittance.rgb, 0.5) * transmittance.a
-        * MOON_RADIANCE_MULTIPLIER;
+        * MOON_RADIANCE;
 
 #if CUMULUS_ENABLED
     float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
-    CloudSetup cloudSetup = calcCloudSetup(worldDir.y, -WorldOrigin.y);
+    CloudSetup cloudSetup = calcCloudSetup(
+        worldDir.y,
+        -WorldOrigin.y,
+        CUMULUS_VOLUME_MAX_STEP_COUNTS,
+        CUMULUS_HEIGHT,
+        CUMULUS_THICKNESS,
+        CUMULUS_VOLUME_STEP_SPACE_MIN,
+        CUMULUS_VOLUME_STEP_SPACE
+    );
     float cloudTransmittance = calcCloudTransmittanceOnly(
-        worldDir, 0.0, dither, Time.x, SunMoonColor.r, false, cloudSetup);
+        worldDir,
+        0.0,
+        dither,
+        Time.x,
+        SunMoonColor.r,
+        false,
+        cloudSetup
+    );
     outColor *= cloudTransmittance * cloudTransmittance;
 #endif
 
@@ -111,7 +127,7 @@ void main() {
 
     outColor *= SunMoonColor.r;
 
-    outColor.rgb = preExposeLighting(outColor.rgb * EXPOSURE_MULTIPLIER,
+    outColor.rgb = preExposeLighting(outColor.rgb * OVERWORLD_PRE_EXPOSURE_MUL,
         texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = vec4(outColor, 1.0);
 }

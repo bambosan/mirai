@@ -1,18 +1,18 @@
 {
   "format_version": 2,
   "header": {
-    "name": "Mirai 4.1.0",
+    "name": "Mirai 5.0.0",
     "description": "Make Minecraft looks realistic\nBy: bambosan",
     "uuid": "9356440a-acc1-49d9-99f9-516ff2df4453",
-    "version": [4, 1, 0],
-    "min_engine_version": [1, 26, 60]
+    "version": [5, 0, 0],
+    "min_engine_version": [1, 26, 70]
   },
   "modules": [
     {
       "description": "Make Minecraft looks realistic\nBy: bambosan",
       "type": "resources",
       "uuid": "68663d8f-0441-4d2a-9008-655630cdc353",
-      "version": [4, 1, 0]
+      "version": [5, 0, 0]
     }
   ],
   "subpacks": [

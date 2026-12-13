@@ -40,14 +40,14 @@ const vec3 SCOTOPIC_WEIGHTS = vec3(0.0, 0.62, 0.38);
 const vec3 SCOTOPIC_TINT = vec3(0.55, 0.78, 1.0);
 
 float purkinjeAdaptation(float adaptLuminance) {
-    float ev = log2(max(adaptLuminance, 1e-5));
+    float ev = log2(max(adaptLuminance, EPS_5));
     float fadeEnd = min(PURKINJE_FADE_END, PURKINJE_LUM_MAX);
     float t = smoothstep(PURKINJE_LUM_MIN, fadeEnd, ev);
     return pow(1.0 - t, PURKINJE_CURVE);
 }
 
 float purkinjePixelMask(vec3 exposedColor) {
-    float lum = max(dot(exposedColor, LUMA_REC709), 1e-5);
+    float lum = max(dot(exposedColor, LUMA_REC709), EPS_5);
     float ev = log2(lum / MIDDLE_GRAY);
     return 1.0 - smoothstep(PURKINJE_PIXEL_DARK_EV, PURKINJE_PIXEL_BRIGHT_EV, ev);
 }
@@ -65,42 +65,29 @@ vec3 applyPurkinje(vec3 color, float adaptation) {
 
 // https://www.shadertoy.com/view/dtSGD1
 const mat3 AGX_INSET = mat3(
-    0.9408995984, 0.0158995984, 0.0158995984,
-    0.0294113119, 0.9544113119, 0.0294113119,
-    0.0296890897, 0.0296890897, 0.9546890897
+    0.8817991968, 0.0317991968, 0.0317991968,
+    0.0588226238, 0.9088226238, 0.0588226238,
+    0.0593781794, 0.0593781794, 0.9093781794
 );
 
 const mat3 AGX_OUTSET = mat3(
-    1.0638923261, -0.0171887550, -0.0171887550,
-    -0.0317960129, 1.0492850682, -0.0317960129,
-    -0.0320963132, -0.0320963132, 1.0489847679
+    1.1390597685, -0.0374108197, -0.0374108197,
+    -0.0692030869, 1.1072675014, -0.0692030869,
+    -0.0698566816, -0.0698566816, 1.1066139066
 );
 
-const float AGX_MIN_EV = -10.0;
-const float AGX_MAX_EV = 6.5;
-
 vec3 openDomainToNormalizedLog2(vec3 openDomain) {
-    float total_exposure = AGX_MAX_EV - AGX_MIN_EV;
-    vec3 output_log = clamp(log2(openDomain / MIDDLE_GRAY), AGX_MIN_EV, AGX_MAX_EV);
-    return (output_log - AGX_MIN_EV) / total_exposure;
+    vec3 l = clamp(log2(max(openDomain, vec3(EPS_5)) / MIDDLE_GRAY), -10.0, 6.5);
+    return l * 0.0606060606 + 0.6060606061;
 }
 
-// https://github.com/bWFuanVzYWth/AgX
 vec3 agxCurve3(vec3 v) {
-    const float threshold = 0.6060606060606061;
-    const float slope = 2.3;
-    const float a_up = 95.42903416;
-    const float a_down = 15.57566596;
-    const float b_up = 3.1;
-    const float b_down = 1.9;
-    const float c_up = -1.0 / 3.1;
-    const float c_down = -1.0 / 1.9;
-
-    vec3 mask = step(v, vec3(threshold));
-    vec3 a = mix(vec3(a_up), vec3(a_down), mask);
-    vec3 b = mix(vec3(b_up), vec3(b_down), mask);
-    vec3 c = mix(vec3(c_up), vec3(c_down), mask);
-    return 0.5 + slope * (v - threshold) * pow(1.0 + a * pow(abs(v - threshold), b), c);
+    vec3 x = v - 0.6060606061;
+    vec3 s = step(0.0, x);
+    vec3 r = pow(1.0 + mix(vec3(18.69397673), vec3(128.87305367), s)
+        * pow(abs(x), mix(vec3(1.9), vec3(3.1), s)),
+        mix(vec3(-0.5263157895), vec3(-0.3225806452), s));
+    return 0.5 + 2.5 * x * r;
 }
 
 in vec2 v_texcoord0;
@@ -122,7 +109,6 @@ void main() {
     inputColor = mix(inputColor, overlayCol.rgb, overlayCol.a);
 
     vec3 outColor = AGX_INSET * inputColor;
-    outColor = max(outColor, vec3(1e-5));
     outColor = openDomainToNormalizedLog2(outColor);
     outColor = agxCurve3(outColor);
     outColor = AGX_OUTSET * outColor;

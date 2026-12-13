@@ -4,8 +4,8 @@
     "description": {
       "identifier": "mirai:end_atmospherics"
     },
-    "sky_zenith_color": [0, 0, 0],
-    "sky_horizon_color": [0, 0, 0],
+    "sky_zenith_color": "#000000",
+    "sky_horizon_color": "#000000",
     "horizon_blend_stops": {
       "min": 0.0,
       "start": 0.35,

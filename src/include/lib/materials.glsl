@@ -100,6 +100,7 @@ vec3 calcNormalFromEncTexture(sampler2D matTexture, vec4 texel, vec2 normalUV) {
     || defined(MATERIAL_ITEM_IN_HAND_PREPASS_TEXTURED) \
     || defined(MATERIAL_RENDERCHUNK_FORWARD_PBR) \
     || defined(MATERIAL_RENDERCHUNK_PREPASS) \
+    || defined(MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD) \
     || defined(MATERIAL_TEXTURE_SHIFT_RENDERCHUNK_PREPASS) \
     || defined(MATERIAL_SINGLE_BLOCK_FORWARD_PBR) \
     || defined(MATERIAL_SINGLE_BLOCK_PREPASS)
@@ -313,7 +314,7 @@ void texturePBRMaterials(
         tNormal.xy *= mipFade;
     }
 
-    if (hasNormalTex || hasEncNormalTex || hasEncNormalTex) {
+    if (hasNormalTex || hasHeightmapTex || hasEncNormalTex) {
         mat3 tbn = mat3(normalize(tangent), normalize(bitangent), normal);
         normal = tbn * tNormal;
     }

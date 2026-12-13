@@ -18,7 +18,7 @@
       }
     },
     "ambient": {
-      "illuminance": 0.005,
+      "illuminance": 0.0025,
       "color": "#ffffff"
     }
   }

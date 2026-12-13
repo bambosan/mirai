@@ -44,37 +44,43 @@ void main() {
     atmConstant(SunColor.r, cRayleigh, cMie, cOzone);
 
     vec3 absorbColor = calcLightTransmittance(SunDir.xyz, cRayleigh, cMie, cOzone, 1.0)
-        * SUN_RADIANCE_MULTIPLIER;
-    absorbColor *= smoothstep(0.0, 0.1, DirectionalLightSourceWorldSpaceDirection.y);
+        * SUN_RADIANCE;
+    absorbColor *= smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
 
-    float airScatterMod = smoothstep(0.75, 0.0, DirectionalLightSourceWorldSpaceDirection.y)
-        * smoothstep(0.0, 1.0, SunDir.x)
-        * linearstep(90.0, 62.0, worldPos.y - WorldOrigin.y);
-
-    float mie = phase(cost, 0.6, 0.0) * occlusion * SunColor.r * airScatterMod;
-    vec3 airScattering = absorbColor * mie * 0.0001;
+    float airScatterMod = mix(0.0025, smoothstep(120.0, 62.0, worldPos.y - WorldOrigin.y)
+        * smoothstep(1.0, 0.0, SunDir.y)
+        * smoothstep(0.0, 1.0, SunDir.x) * 0.001, SunColor.r);
+    float airPhase = phase(cost, 0.6, 0.0);
+    vec3 airScattering = absorbColor * airPhase * occlusion * airScatterMod;
 
 #if TRANSPILE_TARGET__GLSL
-    uvec2 newCoord = xyz.xy;
+    ivec2 newCoord = ivec2(xyz.xy);
 #else
-    uvec2 newCoord = uvec2(xyz.x, uint(VolumeDimensions.y) - xyz.y);
+    ivec2 newCoord = ivec2(xyz.x, VolumeDimensions.y - xyz.y);
 #endif
-    vec2 ffdn = texelFetch(s_ScreenSpaceWaterFrontFaceDepthAndNormal, ivec2(newCoord), 0).rg;
-    vec2 bfdn = texelFetch(s_ScreenSpaceWaterBackFaceDepthAndNormal, ivec2(newCoord), 0).rg;
-    float waterBody = smoothstep(-0.5, 0.5, (
-        (((uvw.z - ffdn.r) * VolumeDimensions.z) * ffdn.g)
-        - CameraUnderwaterAndWaterSurfaceBiasAndFalloff.y
-    ) / CameraUnderwaterAndWaterSurfaceBiasAndFalloff.z);
-    if (waterBody >= 0.0 && (uvw.z - bfdn.r) >= 0.0)
+    vec2 ffdn = texelFetch(s_ScreenSpaceWaterFrontFaceDepthAndNormal, newCoord, 0).rg;
+    vec2 bfdn = texelFetch(s_ScreenSpaceWaterBackFaceDepthAndNormal, newCoord, 0).rg;
+
+    float waterDdist = uvw.z - ffdn.r;
+    float waterBody = smoothstep(-0.5, 0.5,
+        (waterDdist * VolumeDimensions.z * ffdn.g
+            - CameraUnderwaterAndWaterSurfaceBiasAndFalloff.y)
+        / CameraUnderwaterAndWaterSurfaceBiasAndFalloff.z);
+    if (waterBody >= 0.0 && waterDdist >= 0.0)
         waterBody = 0.0;
     if (CameraUnderwaterAndWaterSurfaceBiasAndFalloff.x > 0.0)
         waterBody = 1.0 - waterBody;
-    vec3 waterScattering = WATER_SCATTERING_COEFFICIENTS * luminance(absorbColor) * 0.01
-        * phase(cost, 0.65, 0.0) * occlusion;
 
-    vec4 totalScatter = vec4(airScattering, luminance(airScattering * 0.5))
-        * CameraLightIntensity.y;
-    totalScatter = mix(totalScatter, vec4(waterScattering, 0.0), waterBody);
+    float waterScatterMod = luminance(absorbColor) * exp(-length(worldPos) * 0.28) * 0.01;
+    float waterPhase = phase(cost, 0.7, 0.0);
+    vec3 waterScattering = WATER_SCATTERING_COEFFICIENTS * waterPhase
+        * waterScatterMod * occlusion;
+
+    vec4 totalScatter = mix(
+        vec4(airScattering, luminance(airScattering)) * CameraLightIntensity.y,
+        vec4(waterScattering, 0.0),
+        waterBody
+    );
 
     imageStore(s_ScatteringBufferOut, ivec3(xyz), totalScatter);
 }

@@ -27,7 +27,7 @@ float bilinearPCF(vec4 samples, vec2 weights, float compValue) {
 }
 
 float bilinearTsm(vec4 samples, vec2 weights, float compValue, float falloff) {
-    vec4 comp = clamp(exp(-(compValue - samples) * falloff), 0.0, 1.0);
+    vec4 comp = clamp(exp(-(compValue - samples) * falloff * 6.0), 0.0, 1.0);
     return mix(mix(comp.w, comp.z, weights.x), mix(comp.x, comp.y, weights.x), weights.y);
 }
 
@@ -81,7 +81,7 @@ float calcFPShadow(vec3 worldPos, float nDotSd) {
 vec2 calcCascadeShadow(int cascadeIdx, vec3 worldPos, float nDotSd) {
     vec3 projPos = (CascadesShadowProj[cascadeIdx] * vec4(worldPos, 1.0)).xyz;
 
-    float falloff = length(CascadesShadowInvProj[cascadeIdx][2].xyz) * 5.0;
+    float falloff = length(CascadesShadowInvProj[cascadeIdx][2].xyz);
 
     float slopeMask = clamp(nDotSd, NdLFloor[cascadeIdx], 1.0);
     float zbias = CascadesParameters[cascadeIdx].g
@@ -147,7 +147,7 @@ vec2 calcShadowMap(vec3 worldPos, vec3 normal) {
     vec3 biasedWPos = worldPos + normal * offsetStrength;
 
     vec2 shadowMap = calcTShadow(biasedWPos, nDotSd);
-    float fpShadow = calcFPShadow(biasedWPos, nDotSd);
+    float fpShadow = calcFPShadow(worldPos, nDotSd);
     shadowMap.r = min(shadowMap.r, fpShadow);
     return shadowMap;
 }

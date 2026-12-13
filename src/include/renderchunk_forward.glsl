@@ -1,6 +1,6 @@
+#include "lib/bgfx_uniforms.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
-#include "lib/bgfx_uniforms.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -61,9 +61,8 @@ void main() {
     v_pbrTextureId = int(a_texcoord4) & 0xFFFF;
     v_texcoord0 = unpackTexcoord0(a_texcoord0);
 
-    float lightScale = a_normal.w * 0.5 + 0.5;
     Texcoord1Data data = unpackTexcoord1(a_texcoord1);
-    v_lightColor = data.lightData * lightScale * 6.0;
+    v_lightColor = data.lightData * (a_normal.w * 0.5 + 0.5);
     v_lightmapUV = data.lightmapUV;
     v_normal = (u_model[0] * vec4(a_normal.xyz, 0.0)).xyz;
     v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
@@ -116,8 +115,8 @@ SAMPLER2D(s_MatTexture);
 SAMPLER2D(s_RippleTexture);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
 
-#include "lib/materials.glsl"
 #include "lib/noises.glsl"
+#include "lib/materials.glsl"
 #include "lib/rain_ripples.glsl"
 #include "lib/forward_shading.glsl"
 
@@ -142,17 +141,29 @@ void main() {
 
     vec3 normal = fNormal;
     vec4 mers = vec4(0.0, 0.0, 1.0, 0.0);
-    texturePBRMaterials(s_MatTexture, v_pbrTextureId, v_texcoord0, v_tangent, v_bitangent,
-        normal, mers);
+    texturePBRMaterials(
+        s_MatTexture,
+        v_pbrTextureId,
+        v_texcoord0,
+        v_tangent,
+        v_bitangent,
+        normal,
+        mers
+    );
 
     if (fNormal.y > 0.0) {
-        float puddle = smoothstep(0.7, 1.0, v_lightmapUV.y) * max(1.0 - SunColor.r, 0.0);
-        mers.b *= max(1.0 - puddle, 0.0);
+        float rain = max(1.0 - SunColor.r, 0.0);
+        float skyExposure = linearstep(0.9, 1.0, v_lightmapUV.y);
+        mers.b *= max(1.0 - skyExposure * rain, 0.0);
 
         vec2 position = v_worldPos.xz - WorldOrigin.xz;
-        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_METER, Time.r);
-        normal = mix(normal, normalize(vec3(rippleXY
-            * exp(-length(v_worldPos) * 0.05) * RIPPLE_STRENGTH, 1.0)).xzy, puddle);
+        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_BLOCK, Time.r);
+        float rippleStrength = exp(-length(v_worldPos) * 0.05) * RIPPLE_STRENGTH;
+        normal = mix(
+            normal,
+            normalize(vec3(rippleXY * rippleStrength, 1.0)).xzy,
+            skyExposure * rain * rain
+        );
     }
 
     vec4 albedo = texture(s_MatTexture, v_texcoord0);
@@ -164,14 +175,14 @@ void main() {
         albedo.rgb *= nColor;
         vanillaAO /= nColorAvg;
     }
-
-    albedo.rgb = toLinear(albedo.rgb * min(0.5, nColorAvg));
+    albedo.rgb = toLinear(albedo.rgb);
 
     vec3 f0 = mix(GLASS_F0, albedo.rgb, mers.r);
 
     vec3 alwaysLit = albedo.rgb * mers.g * EMISSIVE_MATERIAL_INTENSITY;
     vec3 projPos = v_clipPos.xyz / v_clipPos.w;
 
+    float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
     vec3 outColor = applyForwardShading(
         mers,
         f0,
@@ -183,11 +194,11 @@ void main() {
         alwaysLit,
         v_scatterColor,
         v_absorbColor,
-        v_lightmapUV
+        v_lightmapUV,
+        dither
     );
 
-    outColor = preExposeLighting(outColor * EXPOSURE_MULTIPLIER,
-        texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
+    outColor = preExposeLighting(outColor, texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
 
     fragData0 = vec4(outColor, albedo.a);
 }

@@ -30,51 +30,9 @@ vec3 calcProbeLighting(
     return preFilteredCol;
 }
 
-#if DO_INDIRECT_SPECULAR_SHADING_PASS
-SAMPLER2D(s_SSRTexture);
-
 vec3 indirectSpecular(
     vec4 iblParams,
-    vec4 ssrParams,
-    vec3 f0,
-    vec3 worldDir,
-    vec3 normal,
-    vec2 ssrUV,
-    float convType,
-    float lastSpecIdx,
-    float roughness,
-    float occluder,
-    float exposure
-) {
-    vec3 ilight = vec3(0.0);
-
-    if (iblParams.r > 0.0) {
-        vec3 reflectedDir = reflect(worldDir, normal);
-        vec3 skyProbe = calcProbeLighting(
-            iblParams,
-            reflectedDir,
-            roughness,
-            convType,
-            lastSpecIdx
-        );
-        float reflIntensity = 1.0 - sqrt(roughness);
-        ilight = mix(ilight, skyProbe * occluder * reflIntensity, reflIntensity);
-
-        vec4 ssr = texture(s_SSRTexture, ssrUV);
-        ssr.rgb = unExposeLighting(ssr.rgb * (1.0 / EXPOSURE_MULTIPLIER), exposure);
-        if (ssrParams.r > 0.0)
-            ilight = mix(ilight, ssr.rgb, ssr.a * ssrParams.g);
-    }
-
-    float cost = clamp(dot(-worldDir, normal), 0.0, 1.0);
-    vec2 envDFG = texture(s_BrdfLUT, vec2(cost, 1.0 - roughness)).rg;
-    return ilight * 0.5 * (f0 * envDFG.r + envDFG.g);
-}
-
-#else
-
-vec3 indirectSpecular(
-    vec4 iblParams,
+    vec4 ssr,
     vec3 f0,
     vec3 worldDir,
     vec3 normal,
@@ -94,14 +52,15 @@ vec3 indirectSpecular(
             convType,
             lastSpecIdx
         );
+
         float reflIntensity = 1.0 - sqrt(roughness);
         ilight = mix(ilight, skyProbe * occluder * reflIntensity, reflIntensity);
+        ilight = mix(ilight, ssr.rgb, ssr.a);
     }
 
     float cost = clamp(dot(-worldDir, normal), 0.0, 1.0);
     vec2 envDFG = texture(s_BrdfLUT, vec2(cost, 1.0 - roughness)).rg;
-    return ilight * 0.5 * (f0 * envDFG.r + envDFG.g);
+    return ilight * 0.25 * (f0 * envDFG.r + envDFG.g);
 }
 
-#endif
 #endif

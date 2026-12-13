@@ -44,9 +44,8 @@ void main() {
 #if DEPTH_AND_NORMAL_PASS
     v_clipPos = clipPos;
 #else
-    float lightScale = a_normal.w * 0.5 + 0.5;
     Texcoord1Data data = unpackTexcoord1(a_texcoord1);
-    v_lightColor = data.lightData * lightScale * 6.0;
+    v_lightColor = data.lightData * (a_normal.w * 0.5 + 0.5);
     v_lightmapUV = data.lightmapUV;
     v_tangent = (u_model[0] * vec4(a_tangent.xyz, 0.0)).xyz;
     v_bitangent = (u_model[0] * vec4(cross(a_normal.xyz, a_tangent.xyz) * a_tangent.w, 0.0)).xyz;
@@ -94,10 +93,10 @@ uniform vec4 SunColor;
 SAMPLER2D(s_RippleTexture);
 
 #include "lib/common.glsl"
-#include "lib/materials.glsl"
-#include "lib/water_wave.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
+#include "lib/materials.glsl"
+#include "lib/water_wave.glsl"
 #include "lib/rain_ripples.glsl"
 
 layout(location = 0) in vec3 v_normal;
@@ -117,18 +116,12 @@ void main() {
     mat3 tbn = mat3(normalize(v_tangent), normalize(v_bitangent), fNormal);
 
     vec2 position = v_worldPos.xz - WorldOrigin.xz;
-    vec2 waterPos = position;
-    vec3 worldDir = tbn * normalize(v_worldPos);
-
-    vec2 warpDir = worldDir.xy / worldDir.z;
-    waterPos += warpDir * waves2(waterPos, Time.x) * 0.1;
-    waterPos += warpDir * waves2(waterPos, Time.x) * 0.1;
 
     float d = exp(-length(v_worldPos) * 0.025) * 0.05;
-    vec3 waterNormal = calcWaterNormal(waterPos, Time.x, d);
+    vec3 waterNormal = calcWaterNormal(position, Time.x, d);
 
     if (fNormal.y > 0.0) {
-        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_METER, Time.r);
+        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_BLOCK, Time.r);
         vec3 rippleNormal = normalize(vec3(rippleXY
             * exp(-length(v_worldPos) * 0.05) * RIPPLE_STRENGTH, 1.0));
         waterNormal = mix(blendRNM(waterNormal, rippleNormal), waterNormal, SunColor.r);

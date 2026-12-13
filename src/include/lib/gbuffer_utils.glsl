@@ -37,14 +37,20 @@ vec3 swLightColor(vec3 lightColor, float blockLM) {
 }
 
 uvec2 packLight(vec3 lightColor) {
-    vec3 scaled = lightColor / 6.0;
-    float maxComponent = ceil(clamp(max(max(scaled.r, scaled.g), scaled.b), 0.0, 1.0)
-        * 255.0) / 255.0;
-    maxComponent = max(maxComponent, 1.0 / 255.0);
-    uvec4 q = uvec4(clamp(vec4(scaled / vec3(maxComponent), maxComponent), 0.0, 1.0) * 255.0);
-    uvec2 lo = q.xy & 0xFFu;
-    uvec2 hi = q.zw & 0xFFu;
-    return uvec2((lo.x << 8u) | lo.y, (hi.x << 8u) | hi.y);
+    float maxComp = ceil(clamp(
+        max(max(lightColor.r, lightColor.g), lightColor.b), 0.0, 1.0) * 255.0) / 255.0;
+    maxComp = max(maxComp, 1.0 / 255.0);
+
+    uvec4 q = uvec4(clamp(vec4(lightColor / vec3(maxComp), maxComp), 0.0, 1.0) * 255.0);
+    uvec2 low = q.xy & 0xFFu;
+    uvec2 high = q.zw & 0xFFu;
+
+    return uvec2((low.x << 8u) | low.y, (high.x << 8u) | high.y);
+}
+
+uint pack2x8(vec2 values) {
+    uvec2 bytes = uvec2(clamp(values, 0.0, 1.0) * 255.0) & 0xFFu;
+    return (bytes.x << 8) | bytes.y;
 }
 
 mat4 instanceMatrix(vec4 data1, vec4 data2, vec4 data3) {

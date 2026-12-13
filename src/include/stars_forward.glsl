@@ -82,9 +82,25 @@ void main() {
 #if CUMULUS_ENABLED
     vec3 worldDir = normalize(v_worldPos);
     float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
-    CloudSetup cloudSetup = calcCloudSetup(worldDir.y, -WorldOrigin.y);
+    CloudSetup cloudSetup = calcCloudSetup(
+        worldDir.y,
+        -WorldOrigin.y,
+        CUMULUS_VOLUME_MAX_STEP_COUNTS,
+        CUMULUS_HEIGHT,
+        CUMULUS_THICKNESS,
+        CUMULUS_VOLUME_STEP_SPACE_MIN,
+        CUMULUS_VOLUME_STEP_SPACE
+    );
+
     float cloudTransmittance = calcCloudTransmittanceOnly(
-        worldDir, 0.0, dither, Time.x, StarsColor.r, false, cloudSetup);
+        worldDir,
+        0.0,
+        dither,
+        Time.x,
+        StarsColor.r,
+        false,
+        cloudSetup
+    );
     outColor *= cloudTransmittance;
 #endif
 
@@ -96,8 +112,8 @@ void main() {
         outColor *= volumetricFog.a;
     }
 
-    outColor.rgb = preExposeLighting(outColor.rgb, texture(s_PreviousFrameAverageLuminance,
-        vec2(0.5)).r);
+    outColor.rgb = preExposeLighting(outColor.rgb,
+        texture(s_PreviousFrameAverageLuminance, vec2(0.5)).r);
     fragColor = outColor;
 }
 #endif

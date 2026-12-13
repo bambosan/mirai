@@ -25,7 +25,7 @@ vec3 fSchlick(float u, vec3 f0) {
 vec3 calcSpecular(vec3 normal, vec3 lightDir, vec3 viewDir, vec3 f0, float roughness) {
     vec3 halfDir = normalize(lightDir + viewDir);
 
-    float NoV = abs(dot(normal, viewDir)) + EPSILON;
+    float NoV = abs(dot(normal, viewDir)) + EPS_4;
     float NoL = clamp(dot(normal, lightDir), 0.0, 1.0);
     float NoH = clamp(dot(normal, halfDir), 0.0, 1.0);
     float LoH = clamp(dot(lightDir, halfDir), 0.0, 1.0);
@@ -36,6 +36,14 @@ vec3 calcSpecular(vec3 normal, vec3 lightDir, vec3 viewDir, vec3 f0, float rough
     vec3 f = fSchlick(LoH, f0);
 
     return d * v * f * NoL;
+}
+
+float diffuseLambert(vec3 n, vec3 l) {
+    return clamp(dot(n, l), 0.0, 1.0) / PI;
+}
+
+float diffuseWrap(vec3 n, vec3 l, float w) {
+    return clamp((dot(n, l) + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0) / PI;
 }
 
 #endif

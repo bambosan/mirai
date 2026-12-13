@@ -105,7 +105,7 @@ int doLinearSearch(
         float sceneDepth = sampleDepth(s_GbufferDepth, posSS.xy);
         float sceneLinearDepth = projToLinearDepth(sceneDepth);
 
-        float thickness = smoothstep(0.0, 0.01, sceneLinearDepth) * 0.75 + 0.25;
+        float thickness = smoothstep(0.0, 0.005, sceneLinearDepth) * 0.9 + 0.1;
         if (sceneLinearDepth <= rayLinearDepth
             && prevRayDepth <= (sceneLinearDepth + sceneLinearDepth * thickness)) {
             foundIter = i;
@@ -177,17 +177,23 @@ void main() {
     vec3 raySpanSS = rayEndSS - rayStartSS;
     vec2 raySpanPx = raySpanSS.xy * ScreenSize.xy;
     float majorPx = max(abs(raySpanPx.x), abs(raySpanPx.y));
-    if (majorPx < EPSILON) return;
+    if (majorPx < EPS_4) return;
 
     vec3 dirPerPx = raySpanSS / majorPx;
     float pxToExit = calcPixelsToExit(rayStartSS, dirPerPx);
-    float stridePx = max(1.0, pxToExit / 20.0);
+    float stridePx = max(1.0, pxToExit / 50.0);
     int stepsCount = int(pxToExit / stridePx);
 
     vec3 rayStepSS = dirPerPx * stridePx;
 
-    float ign = fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)) * 52.9829189);
-    rayStartSS += rayStepSS * ign;
+    const mat4 bayerIndex = mat4(
+        vec4(0.0, 12.0/16.0, 3.0/16.0, 15.0/16.0),
+        vec4(8.0/16.0, 4.0/16.0, 11.0/16.0, 7.0/16.0),
+        vec4(2.0/16.0, 14.0/16.0, 1.0/16.0, 13.0/16.0),
+        vec4(10.0/16.0, 6.0/16.0, 9.0/16.0, 5.0/16.0)
+    );
+    float bayerDither = bayerIndex[int(gl_FragCoord.x) % 4][int(gl_FragCoord.y) % 4];
+    rayStartSS += rayStepSS * bayerDither;
 
     vec3 foundCoord = vec3(0.0);
     int foundIter = doLinearSearch(rayStartSS, rayStepSS, stepsCount, foundCoord);
@@ -195,8 +201,7 @@ void main() {
 
     // doBinarySearch(foundIter, rayStartSS, rayStepSS, foundCoord);
 
-    if (foundCoord.x > 0.0 && foundCoord.x < 1.0
-        && foundCoord.y > 0.0 && foundCoord.y < 1.0
+    if (foundCoord.x > 0.0 && foundCoord.x < 1.0 && foundCoord.y > 0.0 && foundCoord.y < 1.0
         && foundCoord.z < 1.0) {
         fragData0.rgb = foundCoord;
         fragData0.a = calcRoughnessFading(roughness);
@@ -224,7 +229,7 @@ void main() {
     vec4 reflColor = vec4(texture(s_RasterColor, currUV).rgb,
         hitData.a);
 
-#if 0
+#if 1
     // apply meh filter
     vec4 mean = vec4(0.0);
     vec4 m2 = vec4(0.0);

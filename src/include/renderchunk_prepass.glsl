@@ -1,6 +1,6 @@
+#include "lib/bgfx_uniforms.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
-#include "lib/bgfx_uniforms.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -54,19 +54,18 @@ void main() {
 #endif
 
 #if GEOMETRY_PREPASS_PASS || GEOMETRY_PREPASS_ALPHA_TEST_PASS
-#if RENDER_AS_BILLBOARDS__ON
+#ifdef MATERIAL_RENDERCHUNK_PREPASS_BILLBOARD
     vec4 color = vec4(1.0);
     worldPos = applyBillboard(worldPos + 0.5, a_color0.rgb);
 #else
     vec4 color = a_color0;
 #endif
 
-    float lightScale = a_normal.w * 0.5 + 0.5;
     Texcoord1Data data = unpackTexcoord1(a_texcoord1);
 #if SEASONS__OFF
     v_ditheringAndMaskTinting = data.ditheringAndMaskTinting;
 #endif
-    v_lightColor = data.lightData * lightScale * 6.0;
+    v_lightColor = data.lightData * (a_normal.w * 0.5 + 0.5);
     v_lightmapUV = data.lightmapUV;
     v_pbrTextureId = int(a_texcoord4) & 0xFFFF;
     v_worldPos = worldPos;
@@ -139,20 +138,33 @@ void main() {
 
     vec3 normal = fNormal;
     vec4 mers = vec4(0.0, 0.0, 1.0, 0.0);
-    texturePBRMaterials(s_MatTexture, v_pbrTextureId, v_texcoord0, v_tangent, v_bitangent,
-        normal, mers);
+    texturePBRMaterials(
+        s_MatTexture,
+        v_pbrTextureId,
+        v_texcoord0,
+        v_tangent,
+        v_bitangent,
+        normal,
+        mers
+    );
 
     if (fNormal.y > 0.0) {
-        float puddle = linearstep(0.9, 1.0, v_lightmapUV.y) * max(1.0 - SunColor.r, 0.0);
-        mers.b *= max(1.0 - puddle, 0.0);
+        float rain = max(1.0 - SunColor.r, 0.0);
+        float skyExposure = linearstep(0.9, 1.0, v_lightmapUV.y);
+        mers.b *= max(1.0 - skyExposure * rain, 0.0);
 
         vec2 position = v_worldPos.xz - WorldOrigin.xz;
-        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_METER, Time.r);
-        normal = mix(normal, normalize(vec3(rippleXY
-            * exp(-length(v_worldPos) * 0.05) * RIPPLE_STRENGTH, 1.0)).xzy, puddle);
+        vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_BLOCK, Time.r);
+        float rippleStrength = exp(-length(v_worldPos) * 0.05) * RIPPLE_STRENGTH;
+        normal = mix(
+            normal,
+            normalize(vec3(rippleXY * rippleStrength, 1.0)).xzy,
+            skyExposure * rain * rain
+        );
     }
 
     vec4 albedo = texture(s_MatTexture, v_texcoord0);
+
 #if GEOMETRY_PREPASS_ALPHA_TEST_PASS
     if (albedo.a < 0.5) discard;
 #endif
@@ -160,14 +172,11 @@ void main() {
 #if SEASONS__ON
     float vanillaAO = v_color0.a;
     albedo.rgb *= mix(vec3(1.0), texture(s_SeasonsTexture, v_color0.rg).rgb * 2.0, v_color0.b);
-    albedo.rgb *= 0.5;
 #else
     float vanillaAO = colorAvg(v_color0.rgb);
     if (v_ditheringAndMaskTinting.y > 0.0) {
-        // this block is unverified
         albedo.rgb = mix(albedo.rgb, albedo.rgb * v_color0.rgb, albedo.a);
-        albedo.rgb *= 0.5;
-        vanillaAO  = v_color0.a;
+        vanillaAO = v_color0.a;
     } else {
         vec3 nColor = normalize(v_color0.rgb);
         float nColorAvg = colorAvg(nColor);
@@ -175,7 +184,6 @@ void main() {
             albedo.rgb *= nColor;
             vanillaAO /= nColorAvg;
         }
-        albedo.rgb *= min(0.5, nColorAvg);
     }
 #endif
 

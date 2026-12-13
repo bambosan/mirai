@@ -40,4 +40,4 @@ void main() {
 
     fragColor = vec4(exp(-WATER_EXTINCTION_COEFFICIENTS * distance(worldPos0, worldPos1)), 1.0);
 }
-#endif
+#endif //SHADER_STAGE__FRAGMENT

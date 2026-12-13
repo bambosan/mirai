@@ -53,11 +53,13 @@ uniform vec4 SkyProbeUVFadeParameters;
 uniform vec4 CurrentFace;
 uniform vec4 SunColor;
 uniform mat4 u_invViewProj;
+uniform vec4 CameraLightIntensity;
 
 SAMPLER2D(s_SceneDepth);
 
-#include "lib/clouds.glsl"
 #include "lib/space_transf.glsl"
+#include "lib/clouds.glsl"
+#include "lib/fog.glsl"
 
 layout(location = 0) flat in vec3 v_absorbColor;
 layout(location = 3) flat in vec3 v_scatterColor;
@@ -109,23 +111,20 @@ void main() {
     );
 #endif
 
-    float fwDistNorm6 = length(worldPos) / 96.0;
-    float hFogModulator = smoothstep(0.75, 0.0, DirectionalLightSourceWorldSpaceDirection.y)
-        * smoothstep(0.0, 1.0, SunDir.x);
-
-    vec3 hFogExt = fwDistNorm6 * fwDistNorm6 * hFogModulator * saturation(v_absorbColor, 0.5)
-        * HEIGHT_FOG_INTENSITY;
-    vec3 hfFogExt = hFogExt * smoothstep(80.0, 0.0, -WorldOrigin.y) * 1.01;
-    vec3 rFogExt = fwDistNorm6 * fwDistNorm6 * v_scatterColor
-        * RAIN_FOG_INTENSITY;
-
-    vec3 fFogTsm = exp(-mix(rFogExt, hfFogExt, SunColor.r));
-    outColor = outColor * fFogTsm + (1.0 - fFogTsm) * 0.05;
+    applyAirFog(
+        outColor,
+        v_scatterColor,
+        v_absorbColor,
+        worldPos,
+        length(worldPos),
+        SunColor.r,
+        false
+    );
 
     if (int(CurrentFace.x) == 3) {
         outColor *= SkyProbeUVFadeParameters.z;
     } else if(int(CurrentFace.x) != 2) {
-        float fadeRange = (SkyProbeUVFadeParameters.x - SkyProbeUVFadeParameters.y) + EPSILON;
+        float fadeRange = (SkyProbeUVFadeParameters.x - SkyProbeUVFadeParameters.y) + EPS_5;
         float fade = (clamp(
             projPos.y * 0.5 + 0.5,
             SkyProbeUVFadeParameters.y,

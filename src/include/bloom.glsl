@@ -17,7 +17,6 @@ void main() {
 
 ///////////////////////////////////////////////////////////
 // FRAGMENT SHADER
-///////////////////////////////////////////////////////////
 // https://learnopengl.com/Guest-Articles/2022/Phys.-Based-Bloom
 ///////////////////////////////////////////////////////////
 #if SHADER_STAGE__FRAGMENT
@@ -30,6 +29,12 @@ SAMPLER2D(s_HDRi);
 SAMPLER2D(s_BlurPyramidTexture);
 
 #include "lib/common.glsl"
+
+float karisAverage(vec3 col) {
+    col = max(col, vec3(0.0));
+    col = pow(col, vec3(1.0 / 2.2));
+    return 1.0 / (1.0 + max(luminance(col) - 4.0, 0.0));
+}
 
 in vec2 v_texcoord0;
 
@@ -99,23 +104,23 @@ void main() {
     vec3 l = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(-o.x, -o.y), uv)).rgb;
     vec3 m = texture(s_BlurPyramidTexture, min(v_texcoord0 + vec2(o.x, -o.y), uv)).rgb;
 
-    // Apply weighted distribution:
-    // 0.5 + 0.125 + 0.125 + 0.125 + 0.125 = 1
-    // a,b,d,e * 0.125
-    // b,c,e,f * 0.125
-    // d,e,g,h * 0.125
-    // e,f,h,i * 0.125
-    // j,k,l,m * 0.5
-    // This shows 5 square areas that are being sampled. But some of them overlap,
-    // so to have an energy preserving downsample we need to make some adjustments.
-    // The weights are the distributed, so that the sum of j,k,l,m (e.g.)
-    // contribute 0.5 to the final color output. The code below is written
-    // to effectively yield this sum. We get:
-    // 0.125*5 + 0.03125*4 + 0.0625*4 = 1
-    vec3 outColor = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625
-        +  (j + k + l + m) * 0.125;
+    // yes, I apply karis average to every downscale pass
+    // because there's no way to know which is the first pass is (THRESHOLDED_DOWN_SAMPLE_PASS is also unused meh..)
+    // that why I change its luma weight
+    vec3 groups[5];
+    groups[0] = (a + b + d + e) * (0.125 / 4.0);
+    groups[1] = (b + c + e + f) * (0.125 / 4.0);
+    groups[2] = (d + e + g + h) * (0.125 / 4.0);
+    groups[3] = (e + f + h + i) * (0.125 / 4.0);
+    groups[4] = (j + k + l + m) * (0.5 / 4.0);
+    groups[0] *= karisAverage(groups[0]);
+    groups[1] *= karisAverage(groups[1]);
+    groups[2] *= karisAverage(groups[2]);
+    groups[3] *= karisAverage(groups[3]);
+    groups[4] *= karisAverage(groups[4]);
+    vec3 outColor = groups[0] + groups[1] + groups[2] + groups[3] + groups[4];
 
-    outColor = max(outColor, vec3(EPSILON));
+    outColor = max(outColor, vec3(EPS_4));
     fragColor = vec4(outColor, 1.0);
 #endif
 }

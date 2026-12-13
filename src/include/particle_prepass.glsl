@@ -1,6 +1,6 @@
+#include "lib/bgfx_uniforms.glsl"
 #include "lib/taau_utils.glsl"
 #include "lib/gbuffer_utils.glsl"
-#include "lib/bgfx_uniforms.glsl"
 
 ///////////////////////////////////////////////////////////
 // VERTEX SHADER
@@ -103,6 +103,7 @@ void main() {
     fragData1 = albedo;
     fragData2 = vec4(0.0);
 #else
+
     vec4 albedo = texture(s_ParticleTexture, v_texcoord0);
     if (albedo.a < 0.5) discard;
     albedo *= v_color0;
@@ -125,10 +126,10 @@ void main() {
         normal = tbn * normalt;
     }
 
-    uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r));
+    uvec2 packedLight = packLight(swLightColor(v_lightColor, v_lightmapUV.r) / 6.0);
 
     fragData0 = uvec4(pack2x8(mers.bg), packedLight, pack2x8(vec2(1.0, v_lightmapUV.y)));
-    fragData1 = vec4(albedo.rgb * 0.5, packMetalnessSubsurface(mers.r, mers.a));
+    fragData1 = vec4(albedo.rgb, packMetalnessSubsurface(mers.r, mers.a));
     fragData2.xy = ndirToOctSnorm(normal);
     fragData2.zw = calculateMotionVector(
         v_worldPos,
