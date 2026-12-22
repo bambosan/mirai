@@ -92,7 +92,6 @@ float calcCumulusModel(vec3 pos, float time, float norain) {
     vec2 windDir = vec2(0.0, time * 3.0);
     vec2 basePos = (pos.xz + windDir) * 0.05;
 
-    //coverage with 2d value noise fbm
     float base = voronoi2d(basePos);
     base += voronoi2d(basePos * 2.0) * 0.5;
     base += voronoi2d(basePos * 4.0) * 0.25;
@@ -101,12 +100,10 @@ float calcCumulusModel(vec3 pos, float time, float norain) {
 
     base *= smoothstep(1.0, 0.5, hFraction); //top sculpting
     base = linearstep(exp(-hFraction * 25.0), 1.0, base); //bottom sculpting
-    if (base <= 0.0) return 0.0;
 
-    //worley sculpting for billow shape
-    float wsculpting = linearstep(0.0, 1.0 - norain * 0.3,
-        worley3d(pos * 0.15 + windDir.xxy * 0.1));
-    base = smoothstep(wsculpting * hFraction, 1.0, base);
+    float worley = worley3d(pos * 0.15 + windDir.xxy * 0.1);
+    float wsculpting = linearstep(0.0, 1.0 - norain * 0.3, worley) * hFraction;
+    base = smoothstep(wsculpting, 1.0, base);
     return base;
 }
 
@@ -114,7 +111,6 @@ float calcDirectScattering(
     vec3 samplePos,
     vec3 lightDir,
     float extinction,
-    float transmittance,
     float costh,
     float time,
     float norain
@@ -143,10 +139,12 @@ float calcDirectScattering(
         b *= 0.8;
     }
 
-    float powder = 1.0 - exp(-extinction * 60.0);
+    float transmittance = exp(-extinction * 60.0);
+    float powder = 1.0 - transmittance;
     float powder2 = powder * powder;
-    powder = max(powder + powder2 * powder2 * powder * (0.5 + modulator),
-        1.0 - transmittance);
+    float powder4 = powder2 * powder2;
+    powder = max(powder + powder4 * powder * (0.5 + modulator), transmittance);
+
     lighting *= mix(powder, 1.0, costh * 0.5 + 0.5);
 
     return lighting;
@@ -190,7 +188,6 @@ vec4 calcCloud(
                 samplePos,
                 lightDir,
                 extinction,
-                transmittance,
                 costh,
                 time,
                 norain
