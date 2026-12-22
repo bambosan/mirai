@@ -42,7 +42,7 @@ void applyAirFog(
 
     if (isTerrain) {
         outColor = outColor * luminance(dFogTsm) + (1.0 - dFogTsm) * 0.05;
-        outColor = outColor * mFogTsm + (1.0 - mFogTsm);
+        outColor = outColor * mFogTsm + (1.0 - mFogTsm) * 0.1;
         outColor = outColor * rFogTsm + (1.0 - rFogTsm) * 0.05;
     } else {
         outColor = outColor * mfFogTsm + (1.0 - mfFogTsm);
