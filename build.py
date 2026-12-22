@@ -29,19 +29,22 @@ import zipfile
 from pathlib import Path
 
 # --------------------------------------------------------------------------- #
-# Layout and constants
+# Constants
 # --------------------------------------------------------------------------- #
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 CACHE_DIR = ROOT / ".mirai-build"
-
 DEFAULT_PLATFORMS = ["android"]
+DEFAULT_OPT = "2"
 
+LAZURITE_REF = "main"
 LAZURITE_ARCHIVE = (
-    "https://github.com/bambosan/lazurite-albite-compat/archive/refs/heads/main.zip"
+    "https://github.com/bambosan/lazurite-albite-compat/archive/"
+    + (f"refs/heads/{LAZURITE_REF}" if LAZURITE_REF == "main" else LAZURITE_REF)
+    + ".zip"
 )
 
-ALBITE_VERSION = "v0.4.1"
+ALBITE_VERSION = "v0.4.2"
 ALBITE_EXE = "albite.exe" if os.name == "nt" else "albite"
 ALBITE_ASSETS = {
     ("linux", "x86_64"): "albite-linux-x86_64.tar.gz",
@@ -59,9 +62,6 @@ ALBITE_PROFILES = {
 ALBITE_STAGES = {"Vertex": "v", "Fragment": "f", "Compute": "c"}
 
 SOURCE_SUFFIXES = {".vert", ".frag", ".comp", ".glsl"}
-INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(["<])([^">]+)[">]', re.M)
-LINE_DIRECTIVE_RE = re.compile(r"^\s*#\s*line\b")
-
 MATERIAL_EXT = ".material.bin"
 VANILLA_MATERIAL_EXT = ".material.json"
 
@@ -106,12 +106,10 @@ def fmt_time(seconds: float) -> str:
 
 
 def target_slug(profiles: list[str]) -> str:
-    """Stable, order-independent name used for output/cache paths ('android-vclouds')."""
     return "-".join(sorted(profiles))
 
 
 def target_label(profiles: list[str]) -> str:
-    """Human readable name used in messages ('android+vclouds')."""
     return "+".join(sorted(profiles))
 
 
@@ -122,7 +120,20 @@ def _hash_key(value) -> str:
 # --------------------------------------------------------------------------- #
 # Progress events
 # --------------------------------------------------------------------------- #
-_EMIT = None  # set by run_jobs(): callable(event_tuple) or None
+_EMIT = None
+_OPT_LEVEL = DEFAULT_OPT
+
+
+def current_opt_level() -> str:
+    return _OPT_LEVEL
+
+
+def with_opt_level(options):
+    level = current_opt_level()
+    if level == DEFAULT_OPT:
+        return options
+    kept = [o for o in (options or []) if o not in ("-O0", "-O1", "-O2")]
+    return [*kept, f"-O{level}"]
 
 
 def _emit(event: tuple) -> None:
@@ -130,8 +141,8 @@ def _emit(event: tuple) -> None:
     if emit is not None:
         try:
             emit(event)
-        except Exception:
-            pass  # progress must never break a build
+        except Exception as e:
+            print(f"debug: progress event dropped: {e!r}", file=sys.stderr)
 
 
 # --------------------------------------------------------------------------- #
@@ -157,7 +168,7 @@ def compile_material(
     )
 
 
-_ACTIVE: "ShaderCache | None" = None  # cache for the job running in this process
+_ACTIVE: "ShaderCache | None" = None
 _TL = threading.local()
 _HOOKS_INSTALLED = False
 
@@ -191,7 +202,7 @@ def _load_shader_hook_targets():
 def _make_parse_hook(orig_parse):
     def parse_hook(data, platform, stage):
         result = orig_parse(data, platform, stage)
-        _TL.raw = data  # remember the raw albite output of the last successful parse
+        _TL.raw = data
         return result
 
     return parse_hook
@@ -203,7 +214,7 @@ def _reuse_cached_shader(
     try:
         result = orig_parse(blob, platform, stage)
     except Exception:
-        return None  # unreadable entry: fall through and recompile
+        return None
     cache.record(used, hit=True, via_preprocess=via_preprocess)
     return result
 
@@ -247,6 +258,8 @@ def _compile_shader_with_cache(
     bound = signature.bind(self, *args, **kwargs)
     bound.apply_defaults()
     arguments = bound.arguments
+    arguments["options"] = with_opt_level(arguments["options"])
+    args, kwargs = bound.args[1:], bound.kwargs
     platform = arguments["platform"]
     stage = arguments["stage"]
     key = cache.key(
@@ -295,11 +308,12 @@ def _prewarm_albite_variants(executor, cache, fn, iterables) -> None:
             return
         compilers, files, stages, platforms, includes, defines, options = iterables
         albite_path = getattr(compilers[0], "albite_path", None)
+        options = [with_opt_level(o) for o in options]
         items = list(zip(files, platforms, stages, includes, defines, options))
         workers = getattr(executor, "_max_workers", None) or os.cpu_count() or 1
         cache.prewarm_preprocess(albite_path, items, workers)
-    except Exception:
-        return
+    except Exception as e:
+        print(f"debug: preprocess prewarm skipped: {e!r}", file=sys.stderr)
 
 
 def _make_counting_executor(base_executor):
@@ -345,6 +359,54 @@ def file_sha(path: Path) -> str:
     return h.hexdigest()
 
 
+_SHA_MEMO: dict[Path, tuple[int, int, str]] = {}
+
+
+def file_sha_memo(path: Path) -> str:
+    st = path.stat()
+    hit = _SHA_MEMO.get(path)
+    if hit is not None and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+        return hit[2]
+    digest = file_sha(path)
+    _SHA_MEMO[path] = (st.st_size, st.st_mtime_ns, digest)
+    return digest
+
+
+def albite_sha(path: Path) -> str:
+    memo_file = CACHE_DIR / "albite-sha.json"
+    st = path.stat()
+    stamp = [str(path), st.st_size, st.st_mtime_ns]
+    try:
+        saved = json.loads(memo_file.read_text())
+        if saved.get("stamp") == stamp:
+            return saved["sha"]
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    digest = file_sha(path)
+    try:
+        CACHE_DIR.mkdir(exist_ok=True)
+        tmp = memo_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"stamp": stamp, "sha": digest}))
+        os.replace(tmp, memo_file)
+    except OSError:
+        pass
+    return digest
+
+
+def lazurite_source_hash() -> str:
+    import importlib.util
+
+    spec = importlib.util.find_spec("lazurite")
+    if spec is None or not spec.origin:
+        return "unknown"
+    root = Path(spec.origin).parent
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*.py")):
+        h.update(p.relative_to(root).as_posix().encode())
+        h.update(file_sha_memo(p).encode())
+    return h.hexdigest()[:32]
+
+
 def rel_key(path: Path) -> str:
     try:
         return path.relative_to(SRC).as_posix()
@@ -361,14 +423,19 @@ class FileInfo:
 
     def sha(self, path: Path) -> str:
         if path not in self._hash:
-            self._hash[path] = file_sha(path)
+            self._hash[path] = file_sha_memo(path)
         return self._hash[path]
 
     def includes(self, path: Path) -> list[tuple[bool, str]]:
         if path not in self._includes:
             text = path.read_text(errors="ignore")
             self._includes[path] = [
-                (q == '"', name) for q, name in INCLUDE_RE.findall(text)
+                (q == '"', name)
+                for q, name in re.findall(
+                    r'^[ \t]*#[ \t]*include[ \t]*(["<])([^">]+)[">]',
+                    text,
+                    re.M,
+                )
             ]
         return self._includes[path]
 
@@ -448,11 +515,15 @@ def fingerprint(files: dict[str, str]) -> str:
 def global_state(albite: Path) -> dict[str, str]:
     import importlib.metadata as md
 
-    return {
+    state = {
         "lazurite": md.version("lazurite"),
-        "albite": file_sha(albite),
+        "lazurite-src": lazurite_source_hash(),
+        "albite": albite_sha(albite),
         "project.json": file_sha(SRC / "project.json"),
     }
+    if current_opt_level() != DEFAULT_OPT:
+        state["opt"] = current_opt_level()
+    return state
 
 
 # --------------------------------------------------------------------------- #
@@ -566,7 +637,7 @@ class ShaderCache:
         lines = [
             ln.rstrip()
             for ln in stdout.decode(errors="replace").splitlines()
-            if ln.strip() and not LINE_DIRECTIVE_RE.match(ln)
+            if ln.strip() and not re.match(r"^\s*#\s*line\b", ln)
         ]
         return _hash_key(
             [
@@ -587,10 +658,10 @@ class ShaderCache:
         if args is None:
             return None
         memo_key = tuple(args)
-        if memo_key in self.pre_memo:  # computed in bulk by prewarm_preprocess()
+        if memo_key in self.pre_memo:
             stdout = self.pre_memo.pop(memo_key)
             if stdout is None:
-                return None  # let the real compile report the error properly
+                return None
             return self._expanded_hash(stdout, platform, stage, options)
         try:
             proc = subprocess.run(
@@ -599,7 +670,7 @@ class ShaderCache:
         except (OSError, subprocess.SubprocessError):
             return None
         if proc.returncode != 0:
-            return None  # let the real compile report the error properly
+            return None
         return self._expanded_hash(proc.stdout, platform, stage, options)
 
     def prewarm_preprocess(self, albite_path, items, workers: int) -> None:
@@ -612,17 +683,17 @@ class ShaderCache:
         for file, platform, stage, include, defines, options in items:
             key = self.key(file, platform, stage, include, defines, options)
             if self.read and self.lookup(key) is not None:
-                continue  # whole-file hit: needs no preprocessing at all
+                continue
             args = self._preprocess_args(
                 file, platform, stage, include, defines, options
             )
             if args is None or any("\n" in a or not a for a in args):
-                continue  # not expressible in the line protocol
+                continue
             if tuple(args) not in seen:
                 seen.add(tuple(args))
                 todo.append(args)
         if len(todo) < 2:
-            return  # nothing to amortise
+            return
 
         procs = max(1, min(workers, len(todo) // BATCH_MIN_PER_PROCESS))
         chunks = [todo[i::procs] for i in range(procs)]
@@ -661,7 +732,7 @@ class ShaderCache:
         if expanded:
             blob = self.read_blob(expanded)
             return (blob, [key, expanded]) if blob is not None else None
-        blob = self.read_blob(key)  # stored directly (preprocess level unavailable)
+        blob = self.read_blob(key)
         return (blob, [key]) if blob is not None else None
 
     def _write(self, path: Path, data: bytes) -> None:
@@ -672,7 +743,7 @@ class ShaderCache:
                 f.write(data)
             os.replace(tmp, path)
         except OSError:
-            pass  # a cache that cannot be written is merely slower
+            pass
 
     def alias(self, key: str, expanded: str) -> None:
         self._write(self._path(key, ".alias"), expanded.encode())
@@ -727,7 +798,7 @@ def load_cache(platform: str) -> dict:
             data = json.load(f)
         if isinstance(data, dict) and isinstance(data.get("materials"), dict):
             data.setdefault("shader_refs", {})
-            data.setdefault("timings", {})  # material -> estimated full build seconds
+            data.setdefault("timings", {})
             return data
     except (OSError, ValueError):
         pass
@@ -873,9 +944,7 @@ def _finish_empty_build(platform, started, orphans, cache) -> int:
     return 0
 
 
-def _make_jobs(
-    profiles, todo, out_dir, albite, glob_state, cfg, args, can_preprocess
-):
+def _make_jobs(profiles, todo, out_dir, albite, glob_state, cfg, args, can_preprocess):
     slug = target_slug(profiles)
     return [
         Job(
@@ -890,6 +959,7 @@ def _make_jobs(
             shader_dir=str(CACHE_DIR / "shaders" / slug),
             read_cache=not args.force,
             can_preprocess=can_preprocess,
+            opt_level=args.opt,
         )
         for mat_dir, _, _ in todo
     ]
@@ -917,7 +987,6 @@ class Reporter:
         self._last_draw = 0.0
         self._last_plain = 0.0
 
-    # events from workers
     def handle(self, event: tuple) -> None:
         kind, name = event[0], event[1]
         with self._lock:
@@ -926,7 +995,7 @@ class Reporter:
                 return
             st = self.active.get(name)
             if st is None:
-                return  # material already finished; late event
+                return
             if kind == "total":
                 st["total"] = event[2]
             elif kind == "shader":
@@ -937,7 +1006,6 @@ class Reporter:
             self.active.pop(name, None)
             self.finished += 1
 
-    # drawing
     def _status(self) -> str:
         parts = []
         for name, st in sorted(self.active.items(), key=lambda kv: kv[1]["t"]):
@@ -978,7 +1046,7 @@ class Reporter:
             if self.tty:
                 if now - self._last_draw >= 0.1:
                     self._draw()
-            elif now - self._last_plain >= 5:  # piped output: occasional plain line
+            elif now - self._last_plain >= 5:
                 self._last_plain = now
                 print(self._status())
                 sys.stdout.flush()
@@ -1002,7 +1070,7 @@ class Reporter:
 @dataclasses.dataclass
 class Job:
     name: str
-    platform: str  # target slug (used for scratch/cache names)
+    platform: str
     mat_dir: str
     out_dir: str
     albite: str
@@ -1011,12 +1079,14 @@ class Job:
     shader_dir: str
     read_cache: bool
     can_preprocess: bool = False
+    opt_level: str = DEFAULT_OPT
     inner_workers: int = 1
     profiles: list = dataclasses.field(default_factory=list)
 
 
 def _build_one(job: Job) -> dict:
-    global _ACTIVE
+    global _ACTIVE, _OPT_LEVEL
+    _OPT_LEVEL = job.opt_level
     start = time.perf_counter()
     log = io.StringIO()
     tmp_root = CACHE_DIR / "tmp"
@@ -1046,8 +1116,6 @@ def _build_one(job: Job) -> dict:
 
     _emit(("start", job.name))
     try:
-        # build into a scratch folder, then move into place, so a failed or
-        # interrupted build never leaves a half-written .material.bin behind.
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             compile_material(
                 job.profiles or [job.platform],
@@ -1063,7 +1131,7 @@ def _build_one(job: Job) -> dict:
         out_dir.mkdir(parents=True, exist_ok=True)
         os.replace(produced, out_dir / produced.name)
         return {"name": job.name, "ok": True, "log": log.getvalue(), **stats()}
-    except Exception as e:  # noqa: BLE001 - report every failure back to the parent
+    except Exception as e:
         return {
             "name": job.name,
             "ok": False,
@@ -1081,31 +1149,28 @@ def _die_with_parent() -> None:
     try:
         import ctypes
 
-        ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)  # PR_SET_PDEATHSIG
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)
     except Exception:
         pass
 
 
 def _worker_main(job: Job, events, results) -> None:
     global _EMIT
-    # never touch the parent's stdout object (it may be locked by the progress thread
-    # at the moment of fork); everything lazurite prints is captured by _build_one.
     sys.stdout = open(os.devnull, "w")
     if os.name == "posix":
         with contextlib.suppress(OSError):
-            os.setsid()  # own process group, so the parent can kill worker + albite together
+            os.setsid()
         _die_with_parent()
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # the parent decides when we stop
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     _EMIT = events.put
     results.put(_build_one(job))
 
 
 def kill_tree(proc) -> None:
-    """Kill a worker and everything it started (albite processes included)."""
     if proc.pid is not None:
         if os.name == "posix":
             with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)  # the worker leads its own group
+                os.killpg(proc.pid, signal.SIGKILL)
         else:
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True
@@ -1135,7 +1200,6 @@ def run_jobs(
 ) -> None:
     cpu = os.cpu_count() or 2
     outer = max(1, min(parallel or cpu, len(jobs_list)))
-    # few materials: let each use many threads; many materials: run them side by side.
     inner = max(1, cpu // outer)
     jobs_list = [dataclasses.replace(j, inner_workers=inner) for j in jobs_list]
 
@@ -1189,8 +1253,6 @@ def run_jobs(
                 proc.join(timeout=5)
             on_result(res)
     finally:
-        # normal completion leaves nothing running; on Ctrl-C or an error this kills
-        # every worker and the albite processes below it
         for proc in running.values():
             kill_tree(proc)
         for proc in running.values():
@@ -1216,6 +1278,7 @@ class _BuildResultHandler:
             material.name: (files, reason) for material, files, reason in todo
         }
         self.failures: list[dict] = []
+        self.durations: dict[str, float] = {}
         self.totals = {"compiled": 0, "hits": 0, "pp_hits": 0}
         self.hooks_missing = False
         self._dirty = False
@@ -1235,11 +1298,9 @@ class _BuildResultHandler:
 
     def _note_timing(self, name: str, res: dict) -> None:
         if res["compiled"] <= 0:
-            return  # all cache hits: says nothing about the real compile cost
+            return
         timings = self.cache.setdefault("timings", {})
         old = timings.get(name)
-        # keep the larger value, decaying slowly, so a mostly-cached run does not
-        # make an expensive material look cheap
         timings[name] = round(
             res["secs"] if old is None else max(res["secs"], old * 0.8), 2
         )
@@ -1253,7 +1314,6 @@ class _BuildResultHandler:
         self.totals["hits"] += res["hits"]
         self.totals["pp_hits"] += res["pp_hits"]
         self.hooks_missing = self.hooks_missing or not res["hooks"]
-        # keep shader keys even on failure, so a retry resumes quickly.
         self.cache["shader_refs"][name] = res["keys"]
 
         detail = (
@@ -1267,6 +1327,7 @@ class _BuildResultHandler:
 
     def _record_success(self, name: str, tag: str, detail: str, res: dict) -> None:
         files, _ = self.by_name[name]
+        self.durations[name] = res["secs"]
         self.cache["materials"][name] = {"fp": fingerprint(files), "files": files}
         self._note_timing(name, res)
         self.reporter.print(_row("built", name, detail, counter=tag))
@@ -1282,7 +1343,20 @@ class _BuildResultHandler:
 
     def _record_failure(self, name: str, tag: str, detail: str, res: dict) -> None:
         self.failures.append(res)
+        res["log_path"] = write_failure_log(self.platform, name, res)
         self.reporter.print(_row("FAILED", name, detail, counter=tag))
+
+
+def write_failure_log(platform: str, name: str, res: dict) -> str | None:
+    try:
+        logs = CACHE_DIR / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        path = logs / f"{platform}-{name}.log"
+        parts = [res.get("error") or "", res.get("log") or "", res.get("tb") or ""]
+        path.write_text("\n\n".join(p.rstrip() for p in parts if p.strip()) + "\n")
+        return str(path.relative_to(ROOT))
+    except OSError:
+        return None
 
 
 def _print_failure_details(failures, platform, verbose) -> None:
@@ -1293,6 +1367,20 @@ def _print_failure_details(failures, platform, verbose) -> None:
             print(line)
         if verbose and res.get("tb"):
             print(res["tb"].rstrip())
+        if res.get("log_path"):
+            print(_c("2", f"full log: {res['log_path']}"))
+
+
+def _print_slowest(durations: dict[str, float], limit: int = 5) -> None:
+    if len(durations) < 2:
+        return
+    print(
+        "slowest: "
+        + ", ".join(
+            f"{n} {fmt_time(t)}"
+            for n, t in sorted(durations.items(), key=lambda kv: -kv[1])[:limit]
+        )
+    )
 
 
 def _print_build_summary(
@@ -1328,6 +1416,9 @@ def _print_build_summary(
         if verbose and removed:
             line += f", {removed} cache entries pruned"
         print(line)
+
+    if verbose:
+        _print_slowest(handler.durations)
 
     if failed:
         names = ", ".join(r["name"] for r in handler.failures)
@@ -1385,7 +1476,7 @@ def build_target(
     try:
         run_jobs(jobs_list, args.jobs, reporter, handler)
     finally:
-        handler.flush()  # persist finished materials even on Ctrl-C or an error
+        handler.flush()
 
     removed = gc_shader_cache(slug, cache)
     save_cache(slug, cache)
@@ -1396,7 +1487,7 @@ def build_target(
 
 
 # --------------------------------------------------------------------------- #
-# Setup: install Lazurite and albite automatically when they are missing
+# Setup
 # --------------------------------------------------------------------------- #
 class SetupError(Exception):
     pass
@@ -1448,8 +1539,7 @@ def ensure_lazurite(allow_install: bool) -> None:
     manual = f"{sys.executable} -m pip install {LAZURITE_ARCHIVE}"
     if not allow_install:
         raise SetupError(
-            f"{what}.\nRun ./build.py without --dry-run/--no-install to install it, or:\n"
-            f"  {manual}"
+            f"{what}.\nRun ./build.py without --dry-run to install it, or:\n  {manual}"
         )
 
     print()
@@ -1533,7 +1623,7 @@ def _extract(archive: Path, into: Path) -> None:
             members = []
             for m in tf.getmembers():
                 check(m.name)
-                if m.isfile() or m.isdir():  # no links/devices
+                if m.isfile() or m.isdir():
                     members.append(m)
             kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
             tf.extractall(into, members=members, **kw)
@@ -1611,7 +1701,7 @@ def locate_albite() -> Path | None:
 
 
 def ensure_albite(explicit: str | None, allow_install: bool) -> Path:
-    if explicit:  # an explicit path is never replaced by a download
+    if explicit:
         path = Path(explicit).resolve()
         if not path.is_file():
             raise SetupError(f"albite executable not found at {path}")
@@ -1622,10 +1712,38 @@ def ensure_albite(explicit: str | None, allow_install: bool) -> Path:
     if not allow_install:
         raise SetupError(
             f"albite is not installed (expected {ROOT / 'albite' / ALBITE_EXE}).\n"
-            f"Run ./build.py without --dry-run/--no-install to download it, "
+            f"Run ./build.py without --dry-run to download it, "
             f"or pass --albite PATH."
         )
     return download_albite()
+
+
+# --------------------------------------------------------------------------- #
+# Single-instance lock
+# --------------------------------------------------------------------------- #
+@contextlib.contextmanager
+def build_lock():
+    CACHE_DIR.mkdir(exist_ok=True)
+    handle = open(CACHE_DIR / "build.lock", "a+")
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SetupError(
+                "another build.py is already running in this project "
+                f"(lock: {CACHE_DIR / 'build.lock'})"
+            ) from None
+        yield
+    finally:
+        handle.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1649,7 +1767,6 @@ def available_profiles() -> dict[str, dict]:
 def _resolve_targets(
     platforms: list[str], extras: list[str], profiles: dict[str, dict]
 ) -> list[list[str]] | None:
-    """One build per platform; every -p profile is merged into each of them."""
     for name in [*platforms, *extras]:
         if name != "all" and name not in profiles:
             print(
@@ -1728,22 +1845,28 @@ def parse_args(argv):
         help="albite executable (default: ./albite/albite, downloaded if missing)",
     )
     p.add_argument(
-        "--no-install",
-        action="store_true",
-        help="never download albite or pip-install Lazurite; fail with instructions instead",
+        "--opt",
+        choices=("0", "1", "2"),
+        default=DEFAULT_OPT,
+        metavar="{0,1,2}",
+        help="albite optimization level: 0 = none, 1 = size, 2 = performance",
     )
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    os.chdir(ROOT)  # lazurite prints/uses relative paths; keep them predictable
+    os.chdir(ROOT)
+    if os.name == "nt":
+        os.system("")
+    global _OPT_LEVEL
+    _OPT_LEVEL = args.opt
 
     if not (SRC / "project.json").is_file():
         print(f"error: {SRC / 'project.json'} not found")
         return 2
 
-    allow_install = not (args.no_install or args.dry_run)
+    allow_install = not args.dry_run
     try:
         ensure_lazurite(allow_install)
         albite = ensure_albite(args.albite, allow_install)
@@ -1768,21 +1891,26 @@ def main(argv=None) -> int:
     can_preprocess = albite_supports_preprocess(albite)
     if not can_preprocess:
         _note(
-            "this albite has no --preprocess-only, so edits inside #if blocks "
+            "this albite has no --preprocess-only, so it any edit will "
             "recompile every variant (see albite-preprocess-only.patch)."
         )
     failed = 0
     try:
-        for target in targets:
-            failed += build_target(target, args, glob_state, albite, can_preprocess)
+        with contextlib.nullcontext() if args.dry_run else build_lock():
+            try:
+                for target in targets:
+                    failed += build_target(
+                        target, args, glob_state, albite, can_preprocess
+                    )
+            finally:
+                if not args.dry_run:
+                    shutil.rmtree(CACHE_DIR / "tmp", ignore_errors=True)
+    except SetupError as e:
+        print(f"error: {e}")
+        return 2
     except KeyboardInterrupt:
-        print(
-            "\ninterrupted — running compiles were cancelled; "
-            "shaders already finished stay cached."
-        )
+        print("\ninterrupted, running compiles were cancelled")
         return 130
-    finally:
-        shutil.rmtree(CACHE_DIR / "tmp", ignore_errors=True)
     return 1 if failed else 0
 
 
