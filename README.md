@@ -2,7 +2,7 @@
 
 # Mirai
 
-Mirai is a shader pack for Minecraft: Bedrock Edition. It replaces the materials of the Vibrant Visuals renderer (RenderDragon) to give the game a more realistic look: better lighting, an atmospheric sky, reflections, animated water with caustics, cirrus clouds, rain puddles, volumetric light, and AgX tonemapping.
+Mirai is a realism-focused reboot of the original [Mirai Shader](https://github.com/bambosan/Mirai-Shader) for Minecraft: Bedrock Edition. By heavily modifying the Vibrant Visuals pipeline and rebuilding nearly all RenderDragon materials.
 
 More details are on the [project page](https://bambosan.github.io/mirai/).
 
