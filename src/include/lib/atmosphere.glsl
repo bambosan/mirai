@@ -182,14 +182,13 @@ vec3 calcAtmSky(vec3 worldDir, vec3 sunDir, vec3 moonDir, float norain) {
     AtmView v = calcAtmView(params, t2.y, t2.y);
 
     vec3 scattering = calcAtmLight(params, v, sunDir, calcMly(sunDir.y)) * SUN_RADIANCE;
-    scattering += calcAtmLight(params, v, moonDir, calcMly(moonDir.y))
-        * 0.25 * MOON_RADIANCE;
+    scattering += calcAtmLight(params, v, moonDir, calcMly(moonDir.y)) * MOON_RADIANCE * 0.25;
 
     if (t1.y > 0.0) {
         float morning = smoothstep(0.75, 0.0, sunDir.y) * smoothstep(0.0, 1.0, sunDir.x);
-        vec3 groundTint = mix(vec3(0.3, 0.4, 0.5), vec3(1.0), max(1.0 - norain, morning));
+        vec3 groundTint = mix(vec3(0.5), vec3(1.0), max(1.0 - norain, morning));
         float planetOd = exp(-(t1.y - t1.x) * 1e-6);
-        scattering *= mix(groundTint, vec3(1.0), planetOd);
+        scattering = mix(saturation(scattering, 0.25) * groundTint, scattering * vec3(1.0), planetOd);
     }
 
     return scattering;
