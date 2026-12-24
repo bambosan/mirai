@@ -27,7 +27,7 @@
 #define RAIN_FOG_INTENSITY 1.0
 
 #define SUN_RADIANCE 1.0
-#define MOON_RADIANCE 0.001
+#define MOON_RADIANCE 0.0015
 
 #define DEFAULT_F0 vec3(0.04)
 #define WATER_F0 vec3(0.02)
