@@ -45,6 +45,7 @@ void main() {
     fragColor = vec4(0.0);
 }
 #else
+uniform vec4 AmbientLightParams;
 uniform vec4 FogColor;
 uniform vec4 DirectionalLightSourceWorldSpaceDirection;
 uniform vec4 FogAndDistanceControl;
@@ -64,6 +65,7 @@ uniform vec4 VolumeScatteringEnabledAndPointLightVolumetricsEnabled;
 SAMPLER2D(s_Normal);
 SAMPLER2D(s_SceneDepth);
 SAMPLER2D(s_PreviousFrameAverageLuminance);
+USAMPLER2D(s_EmissiveAmbientLinearRoughness);
 SAMPLER2DARRAY(s_ScatteringBuffer);
 
 #include "lib/froxel_utils.glsl"
@@ -92,31 +94,64 @@ void main() {
 
     vec3 normal = octToNdirSnorm(texture(s_Normal, v_texcoord0).rg);
 
-    float shadowMap = calcShadowMap(worldPos, normal).r;
+    fragColor.a = 0.0;
+    bool isCameraUnderwater = CameraIsUnderwater.r > 0.0;
+    if (isCameraUnderwater) {
+        fragColor.a = smoothstep(1.0, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
+            * exp(-length(worldPos) * 0.15));
+    }
 
-#if CUMULUS_ENABLED
-    float cloudShadow = calcCloudShadow(
-        worldPos - WorldOrigin.xyz,
-        DirectionalLightSourceWorldSpaceDirection.xyz,
-        Time.x,
-        SunColor.r
-    );
-    shadowMap = min(shadowMap, cloudShadow * cloudShadow);
-#endif
+    uvec4 data16 = texelFetch(s_EmissiveAmbientLinearRoughness,
+        ivec2(gl_FragCoord.xy), 0) & 0xFFFFu;
+    float vanillaAO = float(data16.a >> 8) / 255.0;
+    vec4 rawBLightCol = vec4(data16.g >> 8, data16.g & 0xFFu,
+        data16.b >> 8, data16.b & 0xFFu) / 255.0;
 
-    vec3 specular = calcSpecular(normal,
-        DirectionalLightSourceWorldSpaceDirection.xyz, -worldDir, WATER_F0, 0.0);
-    specular *= smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
+    vec3 blightCol = rawBLightCol.rgb * rawBLightCol.a;
+    float blightLum = luminance(blightCol);
+    vec3 blockAmbient = (blightCol + blightCol * blightLum * blightLum * 100.0)
+         * BLOCK_AMBIENT_MULTIPLIER;
 
-    vec3 outColor = v_absorbColor * specular * shadowMap * SunColor.r * DIRECT_LIGHT_MULTIPLIER;
+    vec3 albedo = isCameraUnderwater ? vec3(0.0) : WATER_SCATTERING_COEFFICIENTS * 0.5;
 
-    fragColor = vec4(0.0, 0.0, 0.0, 0.5);
+    vec3 outColor = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
-        if (CameraIsUnderwater.r > 0.0) {
-            fragColor.a = smoothstep(1.0, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
-                * exp(-length(worldPos) * 0.15));
-        } else {
+        float skyLightmap = float(data16.a & 0xFFu) / 255.0;
+        float skyOcclusion = skyLightmap * skyLightmap
+            * (linearstep(0.9, 1.0, skyLightmap) * 0.5 + 0.5);
+        vec3 skyAmbient = saturation(v_scatterColor, 0.0) * skyOcclusion
+            * SKY_AMBIENT_MULTIPLIER;
+
+        vec3 ambientLight = albedo * max(skyAmbient,
+            vec3(AmbientLightParams.a / OVERWORLD_PRE_EXPOSURE_MUL));
+        blockAmbient /= OVERWORLD_PRE_EXPOSURE_MUL;
+        ambientLight += albedo * blockAmbient;
+
+        vec3 diffuse = diffuseLambert(normal, DirectionalLightSourceWorldSpaceDirection.xyz)
+            * albedo;
+
+        vec3 specular = calcSpecular(normal,
+            DirectionalLightSourceWorldSpaceDirection.xyz, -worldDir, WATER_F0, 0.0);
+        specular *= smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
+
+        float shadowMap = calcShadowMap(worldPos, normal).r;
+
+    #if CUMULUS_ENABLED
+        float cloudShadow = calcCloudShadow(
+            worldPos - WorldOrigin.xyz,
+            DirectionalLightSourceWorldSpaceDirection.xyz,
+            Time.x,
+            SunColor.r
+        );
+        shadowMap = min(shadowMap, cloudShadow * cloudShadow);
+    #endif
+
+        outColor = ambientLight;
+        outColor += v_absorbColor * (diffuse + specular) * shadowMap
+            * SunColor.r * DIRECT_LIGHT_MULTIPLIER;
+
+        if (!isCameraUnderwater)
             applyAirFog(
                 outColor,
                 v_scatterColor,
@@ -126,7 +161,6 @@ void main() {
                 SunColor.r,
                 true
             );
-        }
 
 #if CUMULUS_ENABLED
         applyCumulusClouds(
@@ -154,6 +188,7 @@ void main() {
         outColor *= OVERWORLD_PRE_EXPOSURE_MUL;
 
     } else if (isNetherworld(FogSkyBlend.g)) {
+        outColor = albedo * vec3(AmbientLightParams.a * 0.1);
 
         float wDistNorm = worldDist / FogAndDistanceControl.z;
         float fogFactor = clamp((wDistNorm + RenderChunkFogAlpha.x - FogAndDistanceControl.x)
@@ -164,6 +199,9 @@ void main() {
         outColor *= NETHER_PRE_EXPOSURE_MUL;
 
     } else if (isEndworld(FogSkyBlend.g)) {
+        albedo = saturation(albedo, 0.5);
+        outColor = albedo * vec3(AmbientLightParams.a * 0.25);
+
         applyEndClouds(
             outColor,
             vec3(1.0),
