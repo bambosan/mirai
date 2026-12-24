@@ -93,7 +93,7 @@ void main() {
     vec3 outColor = sunDisc * transmittance.rgb * transmittance.a
         * SUN_RADIANCE * 1000.0;
     outColor += moonDisc * saturation(transmittance.rgb, 0.5) * transmittance.a
-        * MOON_RADIANCE;
+        * MOON_RADIANCE * 10.0;
 
 #if CUMULUS_ENABLED
     float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
