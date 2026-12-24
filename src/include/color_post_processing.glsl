@@ -28,7 +28,7 @@ SAMPLER2D(s_RasterizedColor);
 
 #include "lib/common.glsl"
 
-const float PURKINJE_LUM_MIN = -4.0;
+const float PURKINJE_LUM_MIN = -3.0;
 const float PURKINJE_LUM_MAX = 4.0;
 const float PURKINJE_FADE_END = -0.5;
 const float PURKINJE_STRENGTH = 1.0;
