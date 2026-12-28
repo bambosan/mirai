@@ -112,7 +112,7 @@ void main() {
     vec3 blockAmbient = (blightCol + blightCol * blightLum * blightLum * 100.0)
          * BLOCK_AMBIENT_MULTIPLIER;
 
-    vec3 albedo = isCameraUnderwater ? vec3(0.0) : WATER_SCATTERING_COEFFICIENTS * 0.5;
+    vec3 albedo = isCameraUnderwater ? vec3(0.0) : WATER_SCATTERING_COEFFICIENTS * 0.25;
 
     vec3 outColor = vec3(0.0);
 
