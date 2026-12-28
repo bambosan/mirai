@@ -3,7 +3,7 @@
 
 SAMPLER2DARRAY(s_CausticsTexture);
 
-// perlin worley are precomputed in the texture atlas
+// worley is precomputed in the texture atlas
 // the atlas is a 6*6 grid of 32*32 tiles with 1 px padding each side
 // inspired from https://www.shadertoy.com/view/3sffzj
 // do biniear filtering because s_CausticsTexture is nearest
