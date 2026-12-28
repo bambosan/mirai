@@ -60,7 +60,7 @@ vec3 indirectSpecular(
 
     float cost = clamp(dot(-worldDir, normal), 0.0, 1.0);
     vec2 envDFG = texture(s_BrdfLUT, vec2(cost, 1.0 - roughness)).rg;
-    return ilight * 0.25 * (f0 * envDFG.r + envDFG.g);
+    return ilight * 0.3 * (f0 * envDFG.r + envDFG.g);
 }
 
 #endif
