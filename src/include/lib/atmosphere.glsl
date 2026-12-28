@@ -17,7 +17,7 @@
 #define M_AERIAL 2.5
 #define M_LIGHT_TRANSMITTANCE 1e6
 #define M_DENSITY_HEIGHT_MOD 1e-12
-#define M_MIE 2.0
+#define M_MIE 1.0
 #define M_OZONE 4.0
 #define CAM_ALTITUDE 100.0
 
@@ -186,9 +186,9 @@ vec3 calcAtmSky(vec3 worldDir, vec3 sunDir, vec3 moonDir, float norain) {
 
     if (t1.y > 0.0) {
         float morning = smoothstep(0.75, 0.0, sunDir.y) * smoothstep(0.0, 1.0, sunDir.x);
-        vec3 groundTint = mix(vec3(0.5), vec3(1.0), max(1.0 - norain, morning));
+        float groundBright = max(1.0 - norain, morning) * 0.5 + 0.5;
         float planetOd = exp(-(t1.y - t1.x) * 1e-6);
-        scattering = mix(saturation(scattering, 0.25) * groundTint, scattering * vec3(1.0), planetOd);
+        scattering = mix(saturation(scattering, 0.25) * groundBright, scattering, planetOd);
     }
 
     return scattering;
