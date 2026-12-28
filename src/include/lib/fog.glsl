@@ -19,8 +19,7 @@ void applyAirFog(
 
     float dFogMod = CameraLightIntensity.y
         * smoothstep(0.0, 0.2, DirectionalLightSourceWorldSpaceDirection.y);
-    float mFogMod = smoothstep(0.75, 0.0, SunDir.y)
-        * smoothstep(0.0, 1.0, SunDir.x)
+    float mFogMod = smoothstep(0.75, 0.0, SunDir.y) * smoothstep(0.0, 1.0, SunDir.x)
         * CameraLightIntensity.y * norain;
     float rFogMod = smoothstep(0.0, 0.2, SunDir.y)
         * CameraLightIntensity.y * max(1.0 - norain, 0.0);
@@ -33,7 +32,7 @@ void applyAirFog(
 
     vec3 dFogExt = fwDistNorm8 * fwDistNorm8 * dFogMod * scatterColor
         * DISTANT_FOG_INTENSITY;
-    vec3 dFogTsm = exp(-dFogExt * smoothstep(192.0, -64.0, altitude) * 10.0);
+    vec3 dFogTsm = exp(-dFogExt * smoothstep(192.0, -64.0, altitude));
 
     vec3 rFogExt = fwDistNorm2 * fwDistNorm2 * rFogMod * scatterColor
         * RAIN_FOG_INTENSITY;
@@ -41,9 +40,9 @@ void applyAirFog(
     vec3 rfFogTsm = exp(-rFogExt * 0.0001);
 
     if (isTerrain) {
-        outColor = outColor * luminance(dFogTsm) + (1.0 - dFogTsm) * 0.05;
+        outColor = outColor * dFogTsm + (1.0 - dFogTsm) * 0.1;
         outColor = outColor * mFogTsm + (1.0 - mFogTsm) * 0.1;
-        outColor = outColor * rFogTsm + (1.0 - rFogTsm) * 0.05;
+        outColor = outColor * rFogTsm + (1.0 - rFogTsm) * 0.1;
     } else {
         outColor = outColor * mfFogTsm + (1.0 - mfFogTsm);
         outColor = outColor * rfFogTsm + (1.0 - rfFogTsm);
