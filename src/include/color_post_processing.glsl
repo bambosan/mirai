@@ -90,6 +90,24 @@ vec3 agxCurve3(vec3 v) {
     return 0.5 + 2.5 * x * r;
 }
 
+// https://www.shadertoy.com/view/Nfs3Rr
+vec3 ZenDynamic(vec3 x) {
+    const mat3 M = mat3(
+        0.68937, 0.24999, 0.20454,
+        0.21798, 0.65832, 0.06249,
+        0.09264, 0.09168, 0.73296
+    );
+
+    vec3 c = M * x;
+    float L = luminance(c);
+    L *= sqrt(L);
+    L /= L + 0.42;
+    x = x + (c - x) * L;
+    x *= sqrt(x);
+    x /= x + 0.42;
+    return x;
+}
+
 in vec2 v_texcoord0;
 out vec4 fragColor;
 
@@ -112,6 +130,11 @@ void main() {
     outColor = openDomainToNormalizedLog2(outColor);
     outColor = agxCurve3(outColor);
     outColor = AGX_OUTSET * outColor;
+
+#if 0
+    outColor = ZenDynamic(inputColor);
+    outColor = fromLinear(outColor);
+#endif
 
     outColor = clamp(outColor, 0.0, 1.0);
 
