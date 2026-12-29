@@ -133,9 +133,9 @@ vec2 calcDirectScattering(
 
     float scattering = 0.0;
     float modulator = max(lightDir.y, 0.0);
-    float shadowM = modulator * 0.5 + 0.5;
-    float g = 0.65; //anisotropy factor
-    float b = 0.75; //brightness
+    float shadowM = modulator * 0.5 + 0.25;
+    float g = 0.6; //anisotropy factor
+    float b = 0.5; //brightness
     float a = 1.0; //self shadow
 
     for (int j = 0; j < 4; j++) {
@@ -149,7 +149,7 @@ vec2 calcDirectScattering(
     float powder = 1.0 - exp(-extinction * 50.0);
     float powder2 = powder * powder;
     float powder4 = powder2 * powder2;
-    powder = powder + powder4 * powder * (5.0 + modulator);
+    powder += powder4 * powder * (5.0 + modulator * 5.0);
     scattering *= mix(powder, 1.0, costh * 0.5 + 0.5);
 
     float silverL = phase(costh, 0.65, 0.0) * exp(-lightOd * 100.0) * 5.0;
