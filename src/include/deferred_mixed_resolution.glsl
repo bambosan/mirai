@@ -175,7 +175,7 @@ void main() {
 
             fragData0 = vec4(v_absorbColor * (diffuse + specular) * SunColor.r
                 * DIRECT_LIGHT_MULTIPLIER
-                + alwaysLit / OVERWORLD_PRE_EXPOSURE_MUL, 1.0);
+                + alwaysLit * 2.0 / OVERWORLD_PRE_EXPOSURE_MUL, 1.0);
 
         } else if (isNetherworld(FogSkyBlend.g)) {
             fragData0 = vec4(alwaysLit * 8.0, 1.0);

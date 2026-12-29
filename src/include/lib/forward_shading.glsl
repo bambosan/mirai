@@ -150,7 +150,7 @@ vec3 applyForwardShading(
             lightmap.g
         );
 
-        outColor = ambientLight + direcLight + alwaysLit / OVERWORLD_PRE_EXPOSURE_MUL;
+        outColor = ambientLight + direcLight + alwaysLit * 2.0 / OVERWORLD_PRE_EXPOSURE_MUL;
 
         float occluder = linearstep(0.7, 1.0, lightmap.g);
         outColor += indirectSpecular(
