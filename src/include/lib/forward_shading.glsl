@@ -47,7 +47,7 @@ vec3 calcAmbientLightEnd(vec4 albedo, vec3 blockAmbient) {
     return ambientLight * AMBIENT_LIGHT_MULTIPLIER;
 }
 
-vec3 calcDirectionalLight(
+vec3 calcDirectionalLightOverworld(
     vec4 mers,
     vec4 albedo,
     vec3 f0,
@@ -58,14 +58,12 @@ vec3 calcDirectionalLight(
     float skyLightmap
 ) {
     float shadowDistFade = linearstep(
-        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y,
-        max(0.0, ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y
-            - min(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y * 0.1,
-        8.0)),
+        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 16.0,
+        ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 24.0,
         length(worldPos)
     );
 
-    mers.a *= shadowDistFade;
+    mers.a *= shadowDistFade * albedo.a;
 
     vec3 shadowMap = calcShadowMap(worldPos, normal).rgr;
     shadowMap = mix(min(vec3(linearstep(0.9, 1.0, skyLightmap)), shadowMap),
@@ -139,7 +137,7 @@ vec3 applyForwardShading(
             lightmap
         );
 
-        vec3 direcLight = calcDirectionalLight(
+        vec3 direcLight = calcDirectionalLightOverworld(
             mers,
             albedo,
             f0,

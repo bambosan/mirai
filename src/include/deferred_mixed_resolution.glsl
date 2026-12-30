@@ -106,6 +106,7 @@ void main() {
     float roughness = float(data16.r >> 8) / 255.0;
     float emissive = float(data16.r & 0xFFu) / 255.0;
     float skyLightmap = float(data16.a & 0xFFu) / 255.0;
+    float vanillaAO = float(data16.a >> 8) / 255.0;
 
     vec4 data = texture(s_ColorMetalnessSubsurface, v_texcoord0);
     vec3 albedo = toLinear(data.rgb);
@@ -122,14 +123,12 @@ void main() {
     if (depth < 1.0) {
         if (isOverworld(FogSkyBlend.g)) {
             float shadowDistFade = linearstep(
-                ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y,
-                max(0.0, ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y
-                    - min(ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y * 0.1,
-                8.0)),
+                ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 16.0,
+                ShadowFilterOffsetAndRangeFarAndMapSizeAndNormalOffsetStrength.y - 24.0,
                 length(worldPos)
             );
 
-            float subsurface = unpackSubsurface(data.a) * shadowDistFade;
+            float subsurface = unpackSubsurface(data.a) * shadowDistFade * vanillaAO;
 
             vec3 shadowMap = calcShadowMap(worldPos, normal).rgr;
             shadowMap = mix(min(vec3(linearstep(0.9, 1.0, skyLightmap)), shadowMap),
