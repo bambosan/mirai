@@ -79,11 +79,11 @@ float phase(float u, float g, float a) {
 }
 
 vec3 preExposeLighting(vec3 color, float luminance) {
-    return color * (MIDDLE_GRAY / luminance + EPS_5);
+    return color * (MIDDLE_GRAY / (luminance + EPS_5));
 }
 
 vec3 unExposeLighting(vec3 color, float luminance) {
-    return color / (MIDDLE_GRAY / luminance + EPS_5);
+    return color / (MIDDLE_GRAY / (luminance + EPS_5));
 }
 
 float sampleDepth(sampler2D depthtex, vec2 uv) {
