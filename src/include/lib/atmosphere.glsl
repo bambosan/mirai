@@ -3,26 +3,32 @@
 
 #include "common.glsl"
 
-// Fast atmosphere
-// https://www.shadertoy.com/view/4XffzH
-
-#define AERIAL_SCALE 1.0
-#define ATMOSPHERE_HEIGHT 100000.0
-#define ATMOSPHERE_DENSITY 1.0
 #define PLANET_RADIUS 6371000.0
-#define PLANET_CENTER vec3(0.0, -PLANET_RADIUS, 0.0)
-#define RAYLEIGH_MAX_LUM 1.0
-#define MIE_MAX_LUM 0.5
-#define M_FAKE_MS 0.3
-#define M_AERIAL 2.5
-#define M_LIGHT_TRANSMITTANCE 1e6
-#define M_DENSITY_HEIGHT_MOD 1e-12
-#define M_MIE 1.0
-#define M_OZONE 4.0
-#define CAM_ALTITUDE 100.0
-
+#define ATMOSPHERE_HEIGHT 100000.0
+#define CAM_ALTITUDE 1.0
 #define CAM_RADIUS (PLANET_RADIUS + CAM_ALTITUDE)
 #define ATMOSPHERE_RADIUS (PLANET_RADIUS + ATMOSPHERE_HEIGHT)
+#define PLANET_CENTER vec3(0.0, -PLANET_RADIUS, 0.0)
+#define ATM_MAX_RAY_LEN 1e10
+#define ATMOSPHERE_DENSITY 1.0
+#define AERIAL_SCALE 1.0
+#define MIE_ANISOTROPY 0.8
+
+#define BETA_RAYLEIGH_CLEAR vec3(5.802e-6, 11.558e-6, 33.100e-6)
+#define BETA_RAYLEIGH_RAIN vec3(13.558e-6)
+#define BETA_MIE_CLEAR vec3(3.996e-6)
+#define BETA_OZONE_CLEAR vec3(0.650e-6, 1.881e-6, 0.085e-6)
+#define MIE_RAIN_MULT 10.0
+#define MIE_EXT_RATIO 1.11
+#define RAYLEIGH_SCALE_HEIGHT 8000.0
+#define MIE_SCALE_HEIGHT 1200.0
+#define OZONE_COLUMN_HEIGHT 15000.0
+#define OZONE_LAYER_ALTITUDE 25000.0
+#define CHAPMAN_MAX_EXP 6.0
+
+#define NIGHT_TINT vec3(0.25)
+#define AMBIENT_SUN_MIN_Y 0.25
+#define AMBIENT_MOON_Y 0.5
 
 struct AtmosphereParams {
     vec3 cRayleigh;
@@ -37,12 +43,10 @@ struct AtmosphereParams {
 };
 
 struct AtmView {
-    float opticalDepth;
-    float hbias;
-    float densityR;
-    float densityM;
-    vec3 R;
-    vec3 M;
+    vec3 scatterR;
+    vec3 scatterM;
+    vec3 tau;
+    float reach;
 };
 
 vec2 camSphereIntersect(float rdY, float radius) {
@@ -54,17 +58,43 @@ vec2 camSphereIntersect(float rdY, float radius) {
     return vec2(-b - h, -b + h);
 }
 
-float calcMly(float y) {
-    return clamp(y + clamp(-y + 0.02, 0.0, 1.0) * clamp(y + 0.7, 0.0, 1.0), -1.0, 1.0);
+bool hitsPlanet(float rdY) {
+    if (rdY >= 0.0) return false;
+    float b = CAM_RADIUS * rdY;
+    float c = (CAM_RADIUS - PLANET_RADIUS) * (CAM_RADIUS + PLANET_RADIUS);
+    return (c > 0.0) && (b * b >= c);
 }
 
-vec3 calcLightTransmittanceExt(float lightY, vec3 cExt, float multiplier) {
-    float t = clamp(1.0 - lightY, 0.0, 1.0);
-    float lightExtinctionAmount = exp(-(clamp(lightY + 0.05, 0.0, 1.0) * 40.0))
-        + exp(-(clamp(lightY + 0.35, 0.0, 1.0) * 5.0)) * 0.4
-        + t * t * 0.02;
-    return exp(-cExt * (lightExtinctionAmount * multiplier
-        * (ATMOSPHERE_DENSITY * M_LIGHT_TRANSMITTANCE)));
+float chapmanAirmass(float x, float cosChi) {
+    float sin2 = max(0.0, 1.0 - cosChi * cosChi);
+    float absY = abs(cosChi);
+    float invScale = 2.0 / (PI * x);
+    float chAbs = 1.0 / (0.5 * absY + sqrt(0.25 * absY * absY + invScale * sin2));
+    if (cosChi >= 0.0) return chAbs;
+    float sinChi = sqrt(sin2);
+    float tangentLift = x * (1.0 - sinChi);
+    float chHorizonMax = sqrt(0.5 * PI * x);
+    if (tangentLift > CHAPMAN_MAX_EXP)
+        return 2.0 * exp(CHAPMAN_MAX_EXP) * chHorizonMax;
+    float chHorizon = chHorizonMax * sqrt(sinChi);
+    return max(chAbs, 2.0 * exp(tangentLift) * chHorizon - chAbs);
+}
+
+float ozoneAirmass(float cosChi) {
+    float k = CAM_RADIUS / (PLANET_RADIUS + OZONE_LAYER_ALTITUDE);
+    return 1.0 / sqrt(1.0 - k * k * (1.0 - cosChi * cosChi));
+}
+
+float columnLength(float cosChi, float scaleHeight) {
+    return scaleHeight * exp(-CAM_ALTITUDE / scaleHeight)
+        * chapmanAirmass(CAM_RADIUS / scaleHeight, cosChi);
+}
+
+vec3 calcLightOpticalDepth(float lightY, vec3 cRayleigh, vec3 cMie, vec3 cOzone) {
+    return (cRayleigh * columnLength(lightY, RAYLEIGH_SCALE_HEIGHT)
+        + cMie * (MIE_EXT_RATIO * columnLength(lightY, MIE_SCALE_HEIGHT))
+        + cOzone * (OZONE_COLUMN_HEIGHT * ozoneAirmass(max(lightY, 0.0))))
+        * ATMOSPHERE_DENSITY;
 }
 
 vec3 calcLightTransmittance(
@@ -74,122 +104,98 @@ vec3 calcLightTransmittance(
     vec3 cOzone,
     float multiplier
 ) {
-    return calcLightTransmittanceExt(lightDir.y, cRayleigh + cMie + cOzone, multiplier);
+    return exp(-calcLightOpticalDepth(lightDir.y, cRayleigh, cMie, cOzone) * multiplier);
 }
 
-AtmView calcAtmView(AtmosphereParams params, float opticalDepth, float t2y) {
+AtmView calcAtmView(AtmosphereParams params) {
+    float dist = params.rayLength * params.aerial * AERIAL_SCALE;
+    float mu = max(params.rayDir.y, 0.0);
+    float lenR = columnLength(mu, RAYLEIGH_SCALE_HEIGHT);
+    float lenM = columnLength(mu, MIE_SCALE_HEIGHT);
+
+    float densR = exp(-CAM_ALTITUDE / RAYLEIGH_SCALE_HEIGHT);
+    float densM = exp(-CAM_ALTITUDE / MIE_SCALE_HEIGHT);
+    float reachR = 1.0 - exp(-dist * densR / lenR);
+    float reachM = 1.0 - exp(-dist * densM / lenM);
+
+    float odR = lenR * reachR * ATMOSPHERE_DENSITY;
+    float odM = lenM * reachM * ATMOSPHERE_DENSITY;
+    float reach2 = reachR * reachR;
+    float odO = OZONE_COLUMN_HEIGHT * ozoneAirmass(mu) * reach2 * reach2 * ATMOSPHERE_DENSITY;
+
     AtmView v;
-    v.opticalDepth = opticalDepth;
-
-    v.hbias = 1.0 - 1.0 / (2.0 + t2y * t2y * M_DENSITY_HEIGHT_MOD);
-    float h2 = v.hbias * v.hbias;
-    float h4 = h2 * h2;
-    v.densityR = h4 * ATMOSPHERE_DENSITY;
-    v.densityM = h4 * v.hbias * ATMOSPHERE_DENSITY;
-
-    v.R = (1.0 - exp(-(opticalDepth * v.densityR / RAYLEIGH_MAX_LUM) * params.cRayleigh))
-        * RAYLEIGH_MAX_LUM;
-    v.M = (1.0 - exp(-(opticalDepth * v.densityM / MIE_MAX_LUM) * params.cMie))
-        * MIE_MAX_LUM;
+    v.scatterR = params.cRayleigh * odR;
+    v.scatterM = params.cMie * odM;
+    v.tau = v.scatterR + v.scatterM * MIE_EXT_RATIO + params.cOzone * odO;
+    v.reach = reachR;
     return v;
 }
 
-AtmView calcAtmViewGeneric(AtmosphereParams params, vec2 t2) {
-    t2.y -= max(0.0, t2.x);
-    float od = min(params.rayLength, t2.y);
-    od = min(od * params.aerial * M_AERIAL * AERIAL_SCALE, t2.y);
-    return calcAtmView(params, od, t2.y);
-}
+vec3 calcAtmLight(AtmosphereParams params, AtmView v) {
+    float cosTheta = dot(params.rayDir, params.lightDir);
+    float phaseR = phase(cosTheta, 0.0, 1.0);
+    float phaseM = phase(cosTheta, MIE_ANISOTROPY, 1.0);
 
-vec3 calcAtmLight(AtmosphereParams params, AtmView v, vec3 lightDir, float mly) {
-    vec3 cExt = params.cRayleigh + params.cMie + params.cOzone;
-    vec3 lightColor = calcLightTransmittanceExt(mly, cExt, v.hbias);
-
-    float costh = dot(params.rayDir, lightDir);
-    float phaseR = phase(costh, 0.0, 1.0);
-    float phaseM = phase(costh, 0.8, 0.0);
-
-    float desaturate = smoothstep(0.0, 0.1, lightDir.y) * 0.7 + 0.3;
-
-    vec3 rayleigh = (phaseR * (params.occlusion + M_FAKE_MS))
-        * saturation(lightColor, desaturate);
-    vec3 mie = (phaseM * params.occlusion * M_MIE + phaseR * M_FAKE_MS) * lightColor;
-    return mie * v.M + rayleigh * v.R;
-}
-
-vec3 calcAtmTransmittance(AtmosphereParams params, AtmView v) {
-    float dR = v.densityR * v.densityR;
-    return exp(-v.opticalDepth * ((params.cRayleigh + params.cOzone) * dR
-        + params.cMie * v.densityM));
-}
-
-vec3 calcAtmosphereImpl(AtmosphereParams params, float mly, out vec4 transmittance) {
-    vec2 t1 = camSphereIntersect(params.rayDir.y, PLANET_RADIUS);
-    vec2 t2 = camSphereIntersect(params.rayDir.y, ATMOSPHERE_RADIUS);
-    AtmView v = calcAtmViewGeneric(params, t2);
-    transmittance.rgb = calcAtmTransmittance(params, v);
-    transmittance.a = step(t1.x, 0.0);
-    return calcAtmLight(params, v, params.lightDir, mly);
-}
-
-vec3 calcAtmosphereImpl(AtmosphereParams params, float mly) {
-    vec2 t2 = camSphereIntersect(params.rayDir.y, ATMOSPHERE_RADIUS);
-    AtmView v = calcAtmViewGeneric(params, t2);
-    return calcAtmLight(params, v, params.lightDir, mly);
+    vec3 tauLight = calcLightOpticalDepth(params.lightDir.y,
+        params.cRayleigh, params.cMie, params.cOzone);
+    vec3 d = v.tau - tauLight * v.reach;
+    d += step(abs(d), vec3(1e-3)) * 2e-3;
+    vec3 integral = (exp(-tauLight) - exp(-tauLight - d)) / d;
+    vec3 single = integral * (v.scatterR * phaseR * params.occlusion
+        + v.scatterM * phaseM * params.occlusion);
+    vec3 multi = luminance(integral) * (v.scatterR + v.scatterM) * INV_PI * 0.075;
+    return single + multi;
 }
 
 vec3 calcAtmosphere(AtmosphereParams params, out vec4 transmittance) {
-    return calcAtmosphereImpl(params, calcMly(params.lightDir.y), transmittance);
+    AtmView v = calcAtmView(params);
+    transmittance.rgb = exp(-v.tau);
+    transmittance.a = float(!hitsPlanet(params.rayDir.y));
+    return calcAtmLight(params, v);
 }
 
 vec3 calcAtmosphere(AtmosphereParams params) {
-    return calcAtmosphereImpl(params, calcMly(params.lightDir.y));
+    AtmView v = calcAtmView(params);
+    return calcAtmLight(params, v);
 }
 
 vec3 calcAtmosphereEnd(AtmosphereParams params, out vec4 transmittance) {
-    return calcAtmosphereImpl(params, calcMly(abs(params.lightDir.y)), transmittance);
+    params.lightDir.y = abs(params.lightDir.y);
+    return calcAtmosphere(params, transmittance);
 }
 
 vec3 calcAtmosphereEnd(AtmosphereParams params) {
-    return calcAtmosphereImpl(params, calcMly(abs(params.lightDir.y)));
+    params.lightDir.y = abs(params.lightDir.y);
+    return calcAtmosphere(params);
 }
 
 void atmConstant(float norain, out vec3 cRayleigh, out vec3 cMie, out vec3 cOzone) {
-    cRayleigh = mix(vec3(13.558e-6), vec3(5.802e-6, 11.558e-6, 33.100e-6), norain);
-    cMie = mix(vec3(3.996e-6) * 10.0, vec3(3.996e-6), norain);
-    cOzone = vec3(0.650e-6, 1.881e-6, 0.085e-6) * M_OZONE * norain;
+    cRayleigh = mix(BETA_RAYLEIGH_RAIN, BETA_RAYLEIGH_CLEAR, norain);
+    cMie = mix(BETA_MIE_CLEAR * MIE_RAIN_MULT, BETA_MIE_CLEAR, norain);
+    cOzone = BETA_OZONE_CLEAR * norain;
 }
 
 vec3 calcAtmSky(vec3 worldDir, vec3 sunDir, vec3 moonDir, float norain) {
     vec3 cRayleigh, cMie, cOzone;
     atmConstant(norain, cRayleigh, cMie, cOzone);
 
-    AtmosphereParams params = AtmosphereParams(
+    AtmosphereParams sunParams = AtmosphereParams(
         cRayleigh,
         cMie,
         cOzone,
         worldDir,
         sunDir,
-        1e10,
+        ATM_MAX_RAY_LEN,
         1.0,
         1.0,
         norain
     );
 
-    vec2 t1 = camSphereIntersect(worldDir.y, PLANET_RADIUS);
-    vec2 t2 = camSphereIntersect(worldDir.y, ATMOSPHERE_RADIUS);
+    AtmosphereParams moonParams = sunParams;
+    moonParams.lightDir = moonDir;
 
-    AtmView v = calcAtmView(params, t2.y, t2.y);
-
-    vec3 scattering = calcAtmLight(params, v, sunDir, calcMly(sunDir.y)) * SUN_RADIANCE;
-    scattering += calcAtmLight(params, v, moonDir, calcMly(moonDir.y)) * MOON_RADIANCE * 0.25;
-
-    if (t1.y > 0.0) {
-        float morning = smoothstep(0.75, 0.0, sunDir.y) * smoothstep(0.0, 1.0, sunDir.x);
-        float groundBright = max(1.0 - norain, morning) * 0.5 + 0.5;
-        float planetOd = exp(-(t1.y - t1.x) * 1e-6);
-        scattering = mix(saturation(scattering, 0.25) * groundBright, scattering, planetOd);
-    }
+    vec3 scattering = calcAtmosphere(sunParams) * SUN_RADIANCE;
+    scattering += calcAtmosphere(moonParams) * NIGHT_TINT * MOON_RADIANCE;
 
     return scattering;
 }
@@ -203,26 +209,29 @@ void calcAtmLighting(
 ) {
     vec3 cRayleigh, cMie, cOzone;
     atmConstant(norain, cRayleigh, cMie, cOzone);
-    vec3 cExt = cRayleigh + cMie + cOzone;
 
-    absorbColor = calcLightTransmittanceExt(sunDir.y, cExt, 1.0)
+    absorbColor = calcLightTransmittance(sunDir, cRayleigh, cMie, cOzone, 1.0)
         * smoothstep(0.0, 0.1, sunDir.y) * SUN_RADIANCE;
-    absorbColor += calcLightTransmittanceExt(moonDir.y, cExt, 0.0)
-        * smoothstep(0.0, 0.1, moonDir.y) * MOON_RADIANCE;
+    absorbColor += smoothstep(0.0, 0.1, moonDir.y) * NIGHT_TINT * MOON_RADIANCE;
 
-    AtmosphereParams sunAtmParams = AtmosphereParams(
+    AtmosphereParams sunParams = AtmosphereParams(
         cRayleigh,
         cMie,
         cOzone,
-        vec3(0.0, max(sunDir.y, 0.5), 0.0),
+        vec3(0.0, max(sunDir.y, AMBIENT_SUN_MIN_Y), 0.0),
         sunDir,
-        1e10,
+        ATM_MAX_RAY_LEN,
         1.0,
         1.0,
         norain
     );
 
-    scatterColor = calcAtmosphere(sunAtmParams) * SUN_RADIANCE;
+    AtmosphereParams moonParams = sunParams;
+    moonParams.rayDir = vec3(0.0, AMBIENT_MOON_Y, 0.0);
+    moonParams.lightDir = moonDir;
+
+    scatterColor = calcAtmosphere(sunParams) * SUN_RADIANCE;
+    scatterColor += calcAtmosphere(moonParams) * NIGHT_TINT * MOON_RADIANCE;
 }
 
 #endif

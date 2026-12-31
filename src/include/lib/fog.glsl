@@ -25,7 +25,7 @@ void applyAirFog(
         * CameraLightIntensity.y * max(1.0 - norain, 0.0);
 
     vec3 mFogExt = fwDistNorm6 * fwDistNorm6 * mFogMod * absorbColor
-        * vec3(0.8, 0.9, 1.0) * MORNING_FOG_INTENSITY;
+        * MORNING_FOG_INTENSITY;
     vec3 mFogTsm = exp(-mFogExt
         * max(smoothstep(100.0, -64.0, altitude) * 0.05, relAlt * 0.01));
     vec3 mfFogTsm = exp(-mFogExt * relAlt * 0.00001);

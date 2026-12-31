@@ -79,21 +79,21 @@ void main() {
         cOzone,
         worldDir,
         vec3(0.0),
-        1e10,
+        ATM_MAX_RAY_LEN,
         1.0,
         1.0,
         SunMoonColor.r
     );
-    vec4 transmittance;
-    vec3 unused = calcAtmosphere(atmParams, transmittance);
+
+    AtmView atmView = calcAtmView(atmParams);
+    vec3 transmittance = exp(-atmView.tau);
+    float planet = float(!hitsPlanet(atmParams.rayDir.y));
 
     float sunDisc = step(cos(0.00436 * 5.0), dot(worldDir, SunDir.xyz));
     float moonDisc = step(cos(0.00436 * 10.0), dot(worldDir, MoonDir.xyz));
 
-    vec3 outColor = sunDisc * transmittance.rgb * transmittance.a
-        * SUN_RADIANCE * 1000.0;
-    outColor += moonDisc * saturation(transmittance.rgb, 0.5) * transmittance.a
-        * MOON_RADIANCE * 10.0;
+    vec3 outColor = sunDisc * transmittance.rgb * planet * SUN_RADIANCE * 1000.0;
+    outColor += moonDisc * saturation(transmittance.rgb, 0.5) * planet * MOON_RADIANCE * 10.0;
 
 #if CUMULUS_ENABLED
     float dither = texelFetch(s_CausticsTexture, ivec3(ivec2(gl_FragCoord.xy) % 256, 1), 0).r;
