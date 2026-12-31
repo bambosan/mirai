@@ -362,6 +362,12 @@ float calcCirrusModel(vec2 pos, float time) {
     float amplitude = 1.0;
     const mat2 rot = mat2(0.8775825619, 0.4794255386, -0.4794255386, 0.8775825619);
 
+    vec2 warpTime = vec2(time * 0.008, -time * 0.005);
+    pos += vec2(
+        valueNoise(pos + warpTime),
+        valueNoise(pos + vec2(5.2, 1.3) + warpTime * 0.8)
+    ) - 0.5;
+
     for (int i = 0; i < 4; i++) {
         pos = rot * pos;
         tdensity += valueNoise(pos + vec2(0.0, time * 0.025)) * amplitude;
@@ -392,12 +398,14 @@ void applyCirrusClouds(
     float extinction = calcCirrusModel(samplePos.xz * 0.002, time) * distFade * altFade;
     float transmittance = exp(-extinction);
 
-    float sunmod = smoothstep(0.0, 0.1, sunDir.y);
     float sunCos = dot(worldDir, sunDir);
     float sphase = phase(sunCos, 0.1, 1.0) + phase(sunCos, 0.92, 0.0);
     float mphase = phase(dot(worldDir, moonDir), 0.75, 0.0) * 0.5;
 
-    vec3 cloudColor = absorbColor * (mphase + sphase * sunmod) + scatterColor * sunmod;
+    float sun = smoothstep(0.0, 0.15, sunDir.y);
+    float moon = smoothstep(0.0, 0.15, moonDir.y);
+
+    vec3 cloudColor = absorbColor * (mphase * moon + sphase * sun) + scatterColor * sun;
     outColor = outColor * transmittance + cloudColor * norain * (1.0 - transmittance);
 }
 
