@@ -16,7 +16,7 @@
 
 #define BETA_RAYLEIGH_CLEAR vec3(5.802e-6, 11.558e-6, 33.100e-6)
 #define BETA_RAYLEIGH_RAIN vec3(13.558e-6)
-#define BETA_MIE_CLEAR vec3(3.996e-6)
+#define BETA_MIE_CLEAR vec3(5.996e-6)
 #define BETA_OZONE_CLEAR vec3(0.650e-6, 1.881e-6, 0.085e-6)
 #define MIE_RAIN_MULT 10.0
 #define MIE_EXT_RATIO 1.11
@@ -143,7 +143,7 @@ vec3 calcAtmLight(AtmosphereParams params, AtmView v) {
     vec3 integral = (exp(-tauLight) - exp(-tauLight - d)) / d;
     vec3 single = integral * (v.scatterR * phaseR * params.occlusion
         + v.scatterM * phaseM * params.occlusion);
-    vec3 multi = luminance(integral) * (v.scatterR + v.scatterM) * INV_PI * 0.075;
+    vec3 multi = luminance(integral) * (v.scatterR + v.scatterM) * INV_PI * 0.05;
     return single + multi;
 }
 
