@@ -148,10 +148,9 @@ void main() {
 
             if (waterBodyMask < 1.0) {
                 float caustic = calcCaustic(position,
-                    DirectionalLightSourceWorldSpaceDirection.xyz, Time.x) * PI;
+                    DirectionalLightSourceWorldSpaceDirection.xyz, Time.x);
                 shadowMap = (FogAndDistanceControl.r < EPS_4)
-                    ? shadowMap * (caustic + 0.1)
-                    : shadowMap * (caustic + 1.0);
+                    ? shadowMap * caustic : shadowMap * (caustic + 0.25);
             }
 
             vec3 specular = calcSpecular(normal,
@@ -224,8 +223,7 @@ void main() {
     vec3 ambientLight = vec3(0.0);
 
     if (isOverworld(FogSkyBlend.g)) {
-        float skyOcclusion = skyLightmap * skyLightmap
-            * (linearstep(0.9, 1.0, skyLightmap) * 0.5 + 0.5);
+        float skyOcclusion = skyLightmap * skyLightmap;
         vec3 skyAmbient = saturation(v_scatterColor, 0.5) * skyOcclusion
             * SKY_AMBIENT_MULTIPLIER;
 
