@@ -97,7 +97,7 @@ void main() {
     fragColor.a = 0.0;
     bool isCameraUnderwater = CameraIsUnderwater.r > 0.0;
     if (isCameraUnderwater) {
-        fragColor.a = smoothstep(1.0, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
+        fragColor.a = smoothstep(0.5, 0.0, dot(normal, refract(worldDir, -normal, 1.333))
             * exp(-length(worldPos) * 0.15));
     }
 

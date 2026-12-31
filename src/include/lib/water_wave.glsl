@@ -15,7 +15,7 @@ float waterWaves(vec2 pos, vec2 warpDir, float time) {
     float sum = 0.0;
 
     for (int i = 0; i < 3; i++) {
-        float dist = voronoi2d(pos + vec2(time * 30.0, 0.0));
+        float dist = voronoi2d(pos + vec2(time * 30.0 * amp, 0.0));
         sum += dist * amp;
         amp *= 0.5;
         pos += max(1.0 - dist, 0.0) * warpDir * 0.5;
@@ -38,11 +38,11 @@ float calcCaustic(vec3 position, vec3 lightDir, float time) {
     vec2 p = position.xz - rL.xz * position.y / rL.y;
 
     const float d = 0.1;
-    float h  = waterWaves(p, vec2(0.0), time);
-    float hl = waterWaves(p - vec2(d, 0.0), vec2(0.0), time);
-    float hr = waterWaves(p + vec2(d, 0.0), vec2(0.0), time);
-    float hd = waterWaves(p - vec2(0.0, d), vec2(0.0), time);
-    float hu = waterWaves(p + vec2(0.0, d), vec2(0.0), time);
+    float h  = waterWaves(p, vec2(1.0), time);
+    float hl = waterWaves(p - vec2(d, 0.0), vec2(1.0), time);
+    float hr = waterWaves(p + vec2(d, 0.0), vec2(1.0), time);
+    float hd = waterWaves(p - vec2(0.0, d), vec2(1.0), time);
+    float hu = waterWaves(p + vec2(0.0, d), vec2(1.0), time);
 
     float focus = smoothstep(0.0, 0.2, 4.0 * h - (hl + hr + hd + hu));
     return h * h * 3.0 + focus;

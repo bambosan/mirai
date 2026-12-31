@@ -119,7 +119,7 @@ void main() {
                 outColor = WATER_SCATTERING_COEFFICIENTS * luminance(v_absorbColor)
                     * CameraLightIntensity.y * 0.01;
                 outColor = mix(outColor, ssr.rgb, ssr.a
-                    * smoothstep(0.8, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
+                    * smoothstep(0.125, 0.0, dot(normal, refract(worldDir, -normal, 1.333)))
                     * exp(-length(worldPos) * 0.15));
             }
         } else {
