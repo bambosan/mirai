@@ -2,5 +2,5 @@
     "version": 26,
     "name": "WaterPrepass",
     "parent": "",
-    "buffers": [ "RippleTexture" ]
+    "buffers": [ "RippleTexture", "VoronoiDistance" ]
 }

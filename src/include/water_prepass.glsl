@@ -117,8 +117,11 @@ void main() {
 
     vec2 position = v_worldPos.xz - WorldOrigin.xz;
 
-    float d = exp(-length(v_worldPos) * 0.025) * 0.05;
-    vec3 waterNormal = calcWaterNormal(position, Time.x, d);
+    vec3 worldDir = tbn * normalize(v_worldPos);
+    vec2 warpDir = worldDir.xy / max(worldDir.z, EPS_4) / 256.0;
+
+    float d = exp(-length(v_worldPos) * 0.025) * 0.1;
+    vec3 waterNormal = calcWaterNormal(position, warpDir, Time.x, d);
 
     if (fNormal.y > 0.0) {
         vec2 rippleXY = rippleField(s_RippleTexture, position * RIPPLE_CELLS_PER_BLOCK, Time.r);

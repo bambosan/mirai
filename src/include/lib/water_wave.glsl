@@ -1,73 +1,51 @@
 #ifndef WATER_WAVE_INCLUDED
 #define WATER_WAVE_INCLUDED
 
-// https://www.shadertoy.com/view/MdXyzX
+#ifdef MATERIAL_WATER_PREPASS
+SAMPLER2D(s_VoronoiDistance);
+float voronoi2d(vec2 uv) { return texture(s_VoronoiDistance, uv * 0.00390625).r; }
+#else
+#include "noises.glsl"
+#endif
 
-#define WAVE_OCTAVES 10
-#define WAVE_POS_SCALE vec2(2.0, 3.5)
-#define WAVE_DRIFT 2.0
-#define WAVE_FREQ_BASE 1.0
-#define WAVE_SPEED_BASE 2.0
-#define WAVE_ANGLE_STEP 1.1
-#define WAVE_FREQ_STEP 1.12
-#define WAVE_SPEED_STEP 1.05
-#define WAVE_WEIGHT_STEP 0.8
-#define WAVE_WARP_STEP 0.9
+float waterWaves(vec2 pos, vec2 warpDir, float time) {
+    pos *= vec2(0.05, 0.025) * 256.0;
 
-vec2 wavedx(vec2 pos, vec2 dir, float speed, float freq, float time) {
-    float x = dot(dir, pos) * freq - time * speed;
-    float wave = exp(sin(x) - 1.0);
-    return vec2(wave, -wave * cos(x));
-}
+    float amp = 1.0;
+    float sum = 0.0;
 
-float waveField(vec2 pos, float time, float weightStep, bool warp) {
-    float freq = WAVE_FREQ_BASE;
-    float speed = WAVE_SPEED_BASE;
-    float angle = 0.0;
-    float weight = 1.0;
-    float w = 0.0;
-    float ws = 0.0;
-
-    pos *= WAVE_POS_SCALE;
-    pos.y += time * WAVE_DRIFT;
-
-    for (int i = 0; i < WAVE_OCTAVES; ++i) {
-        vec2 dir = vec2(sin(angle), cos(angle));
-        vec2 res = wavedx(pos, dir, speed, freq, time);
-        if (warp) pos += dir * res.y * weight;
-
-        w += res.x * weight;
-        ws += weight;
-        angle += WAVE_ANGLE_STEP;
-        weight *= weightStep;
-        freq *= WAVE_FREQ_STEP;
-        speed *= WAVE_SPEED_STEP;
+    for (int i = 0; i < 3; i++) {
+        float dist = voronoi2d(pos + vec2(time * 30.0, 0.0));
+        sum += dist * amp;
+        amp *= 0.5;
+        pos += max(1.0 - dist, 0.0) * warpDir * 0.5;
+        pos *= 2.0;
     }
 
-    return w / ws;
+    sum *= 0.57142857142;
+    return clamp(sum, 0.0, 1.0);
 }
 
-float waves1(vec2 pos, float time) {
-    return clamp(waveField(pos, time, WAVE_WEIGHT_STEP, false), 0.0, 1.0);
-}
-
-float waves2(vec2 pos, float time) {
-    return smoothstep(0.2, 1.0, waveField(pos, time, WAVE_WARP_STEP, true));
-}
-
-vec3 calcWaterNormal(vec2 pos, float time, float d) {
-    float h = waves1(pos, time);
-    float hx = waves1(pos + vec2(d, 0.0), time);
-    float hy = waves1(pos + vec2(0.0, d), time);
+vec3 calcWaterNormal(vec2 pos, vec2 warpDir, float time, float d) {
+    float h = waterWaves(pos, warpDir, time);
+    float hx = waterWaves(pos + vec2(d, 0.0), warpDir, time);
+    float hy = waterWaves(pos + vec2(0.0, d), warpDir, time);
     return normalize(vec3(h - hx, h - hy, 1.0));
 }
 
-// projected height map, sampled along the refracted light direction
 float calcCaustic(vec3 position, vec3 lightDir, float time) {
     vec3 rL = refract(-lightDir, vec3(0.0, 1.0, 0.0), 0.75);
-    vec3 pL = rL * position.y / rL.y;
-    vec3 ppos = position - pL;
-    return waves2(ppos.xz, time);
+    vec2 p = position.xz - rL.xz * position.y / rL.y;
+
+    const float d = 0.1;
+    float h  = waterWaves(p, vec2(0.0), time);
+    float hl = waterWaves(p - vec2(d, 0.0), vec2(0.0), time);
+    float hr = waterWaves(p + vec2(d, 0.0), vec2(0.0), time);
+    float hd = waterWaves(p - vec2(0.0, d), vec2(0.0), time);
+    float hu = waterWaves(p + vec2(0.0, d), vec2(0.0), time);
+
+    float focus = smoothstep(0.0, 0.2, 4.0 * h - (hl + hr + hd + hu));
+    return h * h * 3.0 + focus;
 }
 
 #endif

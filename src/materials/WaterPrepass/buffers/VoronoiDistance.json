@@ -1,0 +1,19 @@
+{
+    "name": "VoronoiDistance",
+    "register_slot": 1,
+    "binding_slot": 1,
+    "type": "texture2D",
+    "precision": "lowp",
+    "access": "readonly",
+    "texture_format": "float",
+    "default_texture": "",
+    "unordered_access": false,
+    "slot_count": 1,
+    "texture_path": "textures/vdist",
+    "unknown": 0,
+    "sampler_state": {
+        "filter": "Bilinear",
+        "wrapping": "Repeat"
+    },
+    "custom_type_info": {}
+}
