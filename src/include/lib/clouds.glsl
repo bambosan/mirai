@@ -100,7 +100,7 @@ float calcCumulusModel(vec3 pos, float time, float norain) {
     float base = voronoi2d(basePos);
     base += voronoi2d(basePos * 2.5) * 0.5;
     base += voronoi2d(basePos * 5.0) * 0.25;
-    base = linearstep(0.5 - norain * 0.27, 0.0, base * 0.57142857142);
+    base = linearstep(0.5 - norain * 0.28, 0.0, base * 0.57142857142);
     base = cloudShape(base, hFraction, vec2(0.1, 0.9));
     base *= smoothstep(0.0, 0.2, hFraction) * 0.5;
 
@@ -131,9 +131,9 @@ vec2 calcDirectScattering(
     float scattering = 0.0;
     float modulator = max(lightDir.y, 0.0);
     float shadowM = modulator * 0.5 + 0.5;
-    float g = 0.3; //anisotropy factor
-    float b = 0.5; //brightness
-    float a = 1.0; //self shadow
+    float g = 0.3;
+    float b = 0.5;
+    float a = 1.0;
 
     for (int j = 0; j < 4; j++) {
         float dphase = phase(costh, g, 1.0);
@@ -150,7 +150,7 @@ vec2 calcDirectScattering(
     scattering *= mix(powder, 1.0, costh * 0.5 + 0.5);
 
     float silverL = phase(costh, 0.5, 0.0) * exp(-lightOd * 100.0) * 2.0;
-    silverL += phase(costh, 0.7, 0.0) * exp(-lightOd * 500.0) * 2.0;
+    silverL += phase(costh, 0.7, 0.0) * exp(-lightOd * 1000.0) * 5.0;
 
     return vec2(scattering, silverL);
 }
@@ -199,8 +199,7 @@ vec4 calcCloud(
             );
             float iscattering = clamp((samplePos.y - CUMULUS_HEIGHT)
                 / CUMULUS_THICKNESS, 0.0, 1.0);
-
-            float scatterAmt = 1.0 - exp(-extinction * 100.0);
+            float scatterAmt = 1.0 - exp(-extinction * 1000.0);
             vec2 tscattering = vec2(dscattering.r * scatterAmt + dscattering.g,
                 iscattering * scatterAmt);
 
@@ -258,18 +257,14 @@ void applyCumulusClouds(
     );
 
     if (clouds.a >= 1.0) return;
-
-    clouds.rg = clouds.rg * (vec2(0.2, 0.0) + vec2(0.8, 1.0) * smoothstep(0.0, 0.1, sunDir.y));
-
-    vec3 cloudsColor = clouds.r * absorbColor * max(0.5, norain)
-        + clouds.g * scatterColor * 2.0;
+    vec2 sunMod = vec2(0.8, 1.0) * smoothstep(0.0, 0.1, sunDir.y) + vec2(0.2, 0.0);
+    clouds.rg *= sunMod;
 
     vec3 cRayleigh, cMie, cOzone;
     atmConstant(norain, cRayleigh, cMie, cOzone);
 
-    float aerialIntensity = smoothstep(CUMULUS_HEIGHT + CUMULUS_THICKNESS,
-        CUMULUS_HEIGHT, -WorldOrigin.y) * 70.0 + 10.0;
-
+    float aerial = smoothstep(CUMULUS_HEIGHT + CUMULUS_THICKNESS, CUMULUS_HEIGHT,
+        -WorldOrigin.y) * 50.0 + 10.0;
     AtmosphereParams sunParams = AtmosphereParams(
         cRayleigh,
         cMie,
@@ -277,7 +272,7 @@ void applyCumulusClouds(
         worldDir,
         sunDir,
         clouds.b,
-        aerialIntensity,
+        aerial,
         1.0,
         norain
     );
@@ -285,13 +280,13 @@ void applyCumulusClouds(
     AtmosphereParams moonParams = sunParams;
     moonParams.lightDir = moonDir;
 
-    vec3 scattering = calcAtmosphere(sunParams) * SUN_RADIANCE;
-    scattering += calcAtmosphere(moonParams) * NIGHT_TINT * MOON_RADIANCE;
+    AtmView v = calcAtmView(sunParams);
+    vec3 scattering = calcAtmosphereCore(sunParams, v) * SUN_RADIANCE;
+    scattering += calcAtmosphereCore(moonParams, v) * NIGHT_TINT * MOON_RADIANCE;
 
-    AtmView atmView = calcAtmView(sunParams);
-    vec3 transmittance = exp(-atmView.tau);
-
-    cloudsColor = cloudsColor * transmittance + scattering * (1.0 - clouds.a);
+    vec3 cloudsColor = clouds.r * saturation(absorbColor, smoothstep(0.5, 0.0, sunDir.y))
+        * max(0.5, norain) + clouds.g * scatterColor;
+    cloudsColor = cloudsColor * exp(-v.tau) + scattering * (1.0 - clouds.a);
     outColor = clouds.a * outColor + cloudsColor;
 }
 
@@ -363,10 +358,8 @@ float calcCirrusModel(vec2 pos, float time) {
     const mat2 rot = mat2(0.8775825619, 0.4794255386, -0.4794255386, 0.8775825619);
 
     vec2 warpTime = vec2(time * 0.008, -time * 0.005);
-    pos += vec2(
-        valueNoise(pos + warpTime),
-        valueNoise(pos + vec2(5.2, 1.3) + warpTime * 0.8)
-    ) - 0.5;
+    pos += vec2(valueNoise(pos + warpTime),
+        valueNoise(pos + vec2(5.2, 1.3) + warpTime * 0.8)) * 0.5;
 
     for (int i = 0; i < 4; i++) {
         pos = rot * pos;
@@ -395,18 +388,18 @@ void applyCirrusClouds(
     vec3 samplePos = rayOrigin + worldDir * tPlane;
     float distFade = smoothstep(0.0, 0.2, worldDir.y);
     float altFade = smoothstep(0.0, 180.0, CIRRUS_HEIGHT - rayOrigin.y);
-    float extinction = calcCirrusModel(samplePos.xz * 0.002, time) * distFade * altFade;
+    float extinction = calcCirrusModel(samplePos.xz * 0.002, time) * distFade * altFade * norain;
     float transmittance = exp(-extinction);
 
     float sunCos = dot(worldDir, sunDir);
-    float sphase = phase(sunCos, 0.1, 1.0) + phase(sunCos, 0.92, 0.0);
+    float sphase = phase(sunCos, 0.1, 1.0) + phase(sunCos, 0.9, 0.0) * 0.5;
     float mphase = phase(dot(worldDir, moonDir), 0.75, 0.0) * 0.5;
 
     float sun = smoothstep(0.0, 0.15, sunDir.y);
     float moon = smoothstep(0.0, 0.15, moonDir.y);
 
     vec3 cloudColor = absorbColor * (mphase * moon + sphase * sun) + scatterColor * sun;
-    outColor = outColor * transmittance + cloudColor * norain * (1.0 - transmittance);
+    outColor = outColor * transmittance + cloudColor * (1.0 - transmittance);
 }
 
 float calcEndCloudsModel(vec3 pos, float time) {
