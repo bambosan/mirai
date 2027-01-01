@@ -100,13 +100,12 @@ float calcCumulusModel(vec3 pos, float time, float norain) {
     float base = voronoi2d(basePos);
     base += voronoi2d(basePos * 2.5) * 0.5;
     base += voronoi2d(basePos * 5.0) * 0.25;
-    base = linearstep(0.5 - norain * 0.28, 0.0, base * 0.57142857142);
+    base = linearstep(0.5 - norain * 0.3, 0.0, base * 0.57142857142);
     base = cloudShape(base, hFraction, vec2(0.1, 0.9));
     base *= smoothstep(0.0, 0.2, hFraction) * 0.5;
 
     float worley = worley3d((pos + windDir.xxy) * 0.15);
-    float topsculp = linearstep(0.0, 1.0, worley * (0.1 + hFraction * 0.9));
-    base = smoothstep(topsculp, 1.0, base);
+    base = smoothstep(worley * (0.1 + hFraction * 0.9), 1.0, base);
 
     return base;
 }
