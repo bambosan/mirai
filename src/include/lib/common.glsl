@@ -73,9 +73,9 @@ vec3 toLinear(vec3 color) {
 
 // https://research.nvidia.com/labs/rtr/approximate-mie/assets/draine.hlsl
 float phase(float u, float g, float a) {
+    float x = 1.0 + g * g - 2.0 * g * u;
     return ((1.0 - g * g) * (1.0 + a * u * u))
-        / (4.0 * (1.0 + (a * (1.0 + 2.0 * g * g)) / 3.0)
-            * PI * pow(1.0 + g * g - 2.0 * g * u, 1.5));
+        / (4.0 * (1.0 + (a * (1.0 + 2.0 * g * g)) / 3.0) * PI * (x * sqrt(x)));
 }
 
 vec3 preExposeLighting(vec3 color, float luminance) {
