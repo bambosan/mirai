@@ -224,8 +224,7 @@ void main() {
 
     if (isOverworld(FogSkyBlend.g)) {
         float skyOcclusion = skyLightmap * skyLightmap;
-        vec3 skyAmbient = saturation(v_scatterColor, 0.5) * skyOcclusion
-            * SKY_AMBIENT_MULTIPLIER;
+        vec3 skyAmbient = v_scatterColor * skyOcclusion * SKY_AMBIENT_MULTIPLIER;
 
         ambientLight = albedo * max(
             skyAmbient * vanillaAO * vanillaAO,

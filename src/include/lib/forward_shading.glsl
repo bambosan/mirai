@@ -20,8 +20,7 @@ vec3 calcAmbientLightOverworld(
     blockAmbient /= OVERWORLD_PRE_EXPOSURE_MUL;
 
     float skyOcclusion = lightmap.g * lightmap.g;
-    vec3 skyAmbient = saturation(scatterColor, 0.5) * skyOcclusion
-        * SKY_AMBIENT_MULTIPLIER;
+    vec3 skyAmbient = scatterColor * skyOcclusion * SKY_AMBIENT_MULTIPLIER;
 
     vec3 ambientLight = albedo.rgb * max(skyAmbient * albedo.a * albedo.a,
         vec3(AmbientLightParams.a * albedo.a * albedo.a / OVERWORLD_PRE_EXPOSURE_MUL));
