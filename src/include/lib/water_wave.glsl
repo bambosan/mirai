@@ -15,7 +15,7 @@ float waterWaves(vec2 pos, vec2 warpDir, float time) {
     float sum = 0.0;
 
     for (int i = 0; i < 3; i++) {
-        float dist = voronoi2d(pos + vec2(time * 30.0 * amp, 0.0));
+        float dist = voronoi2d(pos + vec2(time * 30.0, 0.0));
         sum += dist * amp;
         amp *= 0.5;
         pos += max(1.0 - dist, 0.0) * warpDir * 0.5;
